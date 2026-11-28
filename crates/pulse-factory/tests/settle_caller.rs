@@ -304,7 +304,7 @@ fn a_chat_session_of_another_agent_is_refused() {
 
 #[test]
 fn under_systemd_the_grant_verbs_refuse_when_a_live_chat_hosts_cgroup_cannot_be_read() {
-    // `A read that fails refuses` (ADR-0005, amended). The user manager gives no cgroup for the
+    // `A read that fails refuses` (ADR-0005, amended). The user manager cannot answer for the
     // chat's host unit, so the verbs cannot tell whether the caller runs in it, and they refuse.
     let unit = HostSeed::fake("S-1").unit;
     let stub = CgroupStub::new(&unit);
@@ -325,7 +325,7 @@ fn under_systemd_the_grant_verbs_refuse_when_a_live_chat_hosts_cgroup_cannot_be_
     stub.fail();
     let text = why(&rig.call_as(false, &[], "grant_revoke", &args("grant_revoke")));
     assert!(
-        text.contains("grant_revoke refused: the user manager names no cgroup for"),
+        text.contains("grant_revoke refused: the user manager could not answer for the cgroup of"),
         "{text}"
     );
     assert!(live(&rig), "the refused revoke changed nothing");
@@ -338,10 +338,38 @@ fn under_systemd_the_grant_verbs_refuse_when_a_live_chat_hosts_cgroup_cannot_be_
     stub.fail();
     let text = why(&rig.call_as(false, &[], "grant_clear", &args("grant_clear")));
     assert!(
-        text.contains("grant_clear refused: the user manager names no cgroup for"),
+        text.contains("grant_clear refused: the user manager could not answer for the cgroup of"),
         "{text}"
     );
     assert!(!live(&rig), "the refused clear gave no grant");
+}
+
+#[test]
+fn under_systemd_a_live_row_whose_unit_is_not_running_does_not_lock_the_operator_out() {
+    // SPINE Q6: the operator must always be able to end the grant. A chat host died before its row
+    // ended: the user manager answers (exit 0) with no cgroup for the unit, so no process is in it
+    // and the caller cannot be. The revoke is admitted. A manager that cannot answer still refuses
+    // (the test above), so the skip never passes a caller on a failed read.
+    let unit = HostSeed::fake("S-1").unit;
+    let stub = CgroupStub::new(&unit);
+    let program = stub.program();
+    let rig = SRig::with(&["u1"], Some(10), move |cfg| {
+        cfg.host_launcher = HostLauncher::Systemd;
+        cfg.systemctl = program;
+    });
+    let args = |verb: &str| json!({ "project_id": rig.project, "command_id": format!("{verb}-1") });
+    let live = |rig: &SRig| {
+        let list = cli_json(&rig.live, &["grant", "list"]);
+        list["grants"][0]["live"].as_bool().unwrap()
+    };
+    assert!(live(&rig), "the rig gave the grant");
+    stub.not_running();
+    let resp = rig.call_as(false, &[], "grant_revoke", &args("grant_revoke"));
+    assert_eq!(resp["ok"], true, "{resp}");
+    assert!(!live(&rig), "the revoke ended the grant");
+    let resp = rig.call_as(false, &[], "grant_clear", &args("grant_clear"));
+    assert_eq!(resp["ok"], true, "{resp}");
+    assert!(live(&rig), "the clear gave a grant");
 }
 
 #[test]

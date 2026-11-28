@@ -585,8 +585,12 @@ order, with every failed read a refusal:
 
 Under `systemd`, `grant clear` and `grant revoke` also refuse a caller that runs in the cgroup of a
 live chat host unit: `<verb> refused: the caller runs in the cgroup of chat host unit <unit>, so it
-runs under a chat`. The operator's CLI runs in no chat host unit, so it passes. Under `detached` the
-same caller is admitted: that is the stated residue of the detached launcher.
+runs under a chat`. The operator's CLI runs in no chat host unit, so it passes. A read that fails
+refuses: the caller's cgroup, the live host rows, or a user manager that cannot answer for a host
+unit's cgroup (`<verb> refused: the user manager could not answer for the cgroup of <unit>`). A
+unit the manager answers for with no cgroup is not running, so no process is in it: it is skipped,
+and a host that died before its row ended does not stop the operator from ending the grant. Under
+`detached` the same caller is admitted: that is the stated residue of the detached launcher.
 
 ## Command IDs
 

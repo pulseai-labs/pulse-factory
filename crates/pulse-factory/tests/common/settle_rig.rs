@@ -138,8 +138,9 @@ impl HostSeed {
 }
 
 /// A stub `systemctl` that stands in for the user manager when a test runs the `systemd` launcher
-/// without one. It answers every `show -p ControlGroup` with one cgroup path, or fails as the real
-/// one does with no user bus or no such unit. Point `Config::systemctl` at [`CgroupStub::program`].
+/// without one. It answers every `show -p ControlGroup` with one cgroup path, fails as the real
+/// one does with no user bus, or answers with an empty value as the real one does for a unit that
+/// is not running. Point `Config::systemctl` at [`CgroupStub::program`].
 pub struct CgroupStub {
     dir: tempfile::TempDir,
 }
@@ -152,7 +153,7 @@ impl CgroupStub {
         let script = dir.path().join("systemctl");
         std::fs::write(
             &script,
-            "#!/bin/sh\nf=\"$(dirname \"$0\")/cgroup\"\n[ -s \"$f\" ] || exit 1\ncat \"$f\"\n",
+            "#!/bin/sh\nf=\"$(dirname \"$0\")/cgroup\"\n[ -s \"$f\" ] || exit 1\n[ \"$(cat \"$f\")\" = idle ] && exit 0\ncat \"$f\"\n",
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -177,6 +178,12 @@ impl CgroupStub {
     /// The stub fails, as `systemctl --user` does with no user manager.
     pub fn fail(&self) {
         std::fs::write(self.dir.path().join("cgroup"), "").unwrap();
+    }
+
+    /// The stub answers with no cgroup and exit 0, as `systemctl --user show` does for a unit that
+    /// is not running.
+    pub fn not_running(&self) {
+        std::fs::write(self.dir.path().join("cgroup"), "idle").unwrap();
     }
 }
 

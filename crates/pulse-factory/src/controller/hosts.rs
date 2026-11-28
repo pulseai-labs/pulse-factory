@@ -357,7 +357,19 @@ impl HostService {
     }
 
     /// The cgroup the user manager names for a unit, whose last component is `<unit>.service`.
+    /// A unit with no cgroup and a manager that cannot answer both give `Err` here: the callers
+    /// that must not pass on a failed read use this one.
     pub(super) fn unit_cgroup(&self, unit: &str) -> Result<String, String> {
+        self.unit_cgroup_if_running(unit)?
+            .ok_or_else(|| format!("the user manager names no cgroup for {unit}"))
+    }
+
+    /// The cgroup of a unit, or `None` when the user manager answered and the unit has none (it is
+    /// not running, so no process is in it). `Err` when the manager could not answer: `systemctl`
+    /// did not run, or exited with a failure (no user bus, no manager). `systemctl show` exits 0
+    /// with an empty `ControlGroup` for a unit that is not running, and non-zero when it cannot
+    /// reach the manager, which is how the two cases are told apart.
+    pub(super) fn unit_cgroup_if_running(&self, unit: &str) -> Result<Option<String>, String> {
         let out = std::process::Command::new(&self.cfg.systemctl)
             .args(["--user", "show", "-p", "ControlGroup", "--value"])
             .arg(format!("{unit}.service"))
@@ -365,16 +377,21 @@ impl HostService {
             .stdin(std::process::Stdio::null())
             .output()
             .map_err(|e| format!("cannot run systemctl to read the cgroup of {unit}: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "the user manager could not answer for the cgroup of {unit}"
+            ));
+        }
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !out.status.success() || text.is_empty() {
-            return Err(format!("the user manager names no cgroup for {unit}"));
+        if text.is_empty() {
+            return Ok(None);
         }
         if text.rsplit('/').next() != Some(&format!("{unit}.service")) {
             return Err(format!(
                 "the cgroup {text} of {unit} does not end in {unit}.service"
             ));
         }
-        Ok(text)
+        Ok(Some(text))
     }
 
     // -------------------------------------------------------------- ledger lines and commits

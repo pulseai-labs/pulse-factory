@@ -307,9 +307,10 @@ impl Controller {
     /// unit, whatever its ancestry and its environment say (audit C13). The operator's CLI runs in
     /// no chat host unit. Under `detached` the caller is admitted: the cgroup is shared there, and
     /// the refusal does not exist (a stated residue). Every read that fails refuses: the caller's
-    /// cgroup, the live hosts and each host unit's cgroup. `unit_cgroup` gives one error for a unit
-    /// with no cgroup and for a user manager that cannot answer, so the check cannot tell the two
-    /// apart, and it never lets either pass.
+    /// cgroup, the live hosts and each host unit's cgroup when the user manager cannot answer. A
+    /// unit the manager answers for with no cgroup is not running, so no process is in it: it is
+    /// skipped, and a host that died before its row ended cannot lock the operator out of ending
+    /// the grant (SPINE Q6, "the operator must always be able to end the grant").
     pub(super) fn check_grant_caller_cgroup(&self, verb: &str, peer: Peer) -> Result<(), String> {
         if self.hosts.launcher_name() != "systemd" {
             return Ok(());
@@ -326,8 +327,8 @@ impl Controller {
             .iter()
             .filter(|h| h.session_kind == "chat" && h.ended_at.is_none())
         {
-            match self.hosts.unit_cgroup(&host.unit) {
-                Ok(unit) if unit == own => {
+            match self.hosts.unit_cgroup_if_running(&host.unit) {
+                Ok(Some(unit)) if unit == own => {
                     return Err(refuse(format!(
                         "the caller runs in the cgroup of chat host unit {}, so it runs under a chat",
                         host.unit
