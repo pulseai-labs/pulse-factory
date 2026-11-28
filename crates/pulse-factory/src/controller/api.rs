@@ -376,6 +376,9 @@ impl ApiHost for ApiBridge {
                 .unwrap_or_default(),
             device: None,
             server: Some(self.controller.server_ref()),
+            // The controller's OS as its config holds it: the app says that a server that does
+            // not run Linux settles nothing below the line yet (`r2.s3.w5`).
+            os: Some(self.controller.cfg.os.clone()),
         }
     }
 

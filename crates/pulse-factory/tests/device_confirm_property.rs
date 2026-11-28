@@ -623,3 +623,311 @@ fn the_other_device_is_refused_when_the_claim_moved_since_its_issue() {
         "its request stays open"
     );
 }
+
+// ------------------------------------------------------------------ the grant subject (`r2.s3.w5`)
+//
+// A property test of the `grant` subject of the confirm code. Random sequences of grant issues and
+// spends from two devices, the CLI's grants and revokes, a project remove, a device revoke and a
+// clock move run in process through `ApiBridge`, over two projects. After each step: a grant code
+// acts at most once; it never acts on another project, another verb or another generation than it
+// bound; at most one row of a project is live; a generation only rises; a refused spend changes no
+// row.
+
+#[derive(Clone, Debug)]
+enum GStep {
+    Issue {
+        dev: usize,
+        project: usize,
+        revoke: bool,
+        cmd: usize,
+    },
+    /// Spend code `code` of the pool on `project` and `revoke`, which need not be what it bound.
+    Spend {
+        dev: usize,
+        code: usize,
+        project: usize,
+        revoke: bool,
+        cmd: usize,
+    },
+    /// Spend the newest code of the device on the act it was issued for.
+    SpendLatest {
+        dev: usize,
+    },
+    CliGrant {
+        project: usize,
+    },
+    CliRevoke {
+        project: usize,
+    },
+    RemoveProject {
+        project: usize,
+    },
+    RevokeDevice {
+        dev: usize,
+    },
+    Ttl,
+}
+
+fn gstep() -> impl Strategy<Value = GStep> {
+    prop_oneof![
+        5 => (0..2usize, 0..2usize, any::<bool>(), 0..3usize)
+            .prop_map(|(dev, project, revoke, cmd)| GStep::Issue { dev, project, revoke, cmd }),
+        4 => (0..2usize, 0..6usize, 0..2usize, any::<bool>(), 0..3usize)
+            .prop_map(|(dev, code, project, revoke, cmd)| GStep::Spend { dev, code, project, revoke, cmd }),
+        6 => (0..2usize).prop_map(|dev| GStep::SpendLatest { dev }),
+        2 => (0..2usize).prop_map(|project| GStep::CliGrant { project }),
+        2 => (0..2usize).prop_map(|project| GStep::CliRevoke { project }),
+        1 => (0..2usize).prop_map(|project| GStep::RemoveProject { project }),
+        1 => (0..2usize).prop_map(|dev| GStep::RevokeDevice { dev }),
+        1 => Just(GStep::Ttl),
+    ]
+}
+
+struct GCode {
+    text: String,
+    dev: usize,
+    project: usize,
+    revoke: bool,
+    bound: u64,
+}
+
+struct GWorld {
+    live: Live,
+    bridge: Arc<ApiBridge>,
+    devices: Vec<DeviceRecord>,
+    projects: Vec<String>,
+    codes: Vec<GCode>,
+    acted: Vec<String>,
+    fresh: u32,
+    top: std::collections::BTreeMap<String, u64>,
+}
+
+fn gworld() -> GWorld {
+    let live = Live::start_package(BIN.into(), &Options::default(), |cfg: &mut Config| {
+        cfg.api_listen = Some("127.0.0.1:0".to_string());
+        cfg.confirm_ttl = TTL;
+    });
+    let mut projects = Vec::new();
+    for name in ["alpha", "beta"] {
+        let dir = live.sb.root.path().join("work").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = live.cli(&["project", "add", &dir.display().to_string(), "--json"]);
+        assert_eq!(common::code(&out), 0, "{}", stderr(&out));
+        let v: Value = serde_json::from_str(&common::stdout(&out)).unwrap();
+        projects.push(v["project"]["id"].as_str().unwrap().to_string());
+    }
+    let bridge = Arc::new(ApiBridge::new(live.controller.clone()));
+    let devices = vec![
+        pair(&live, &bridge, "MacBook"),
+        pair(&live, &bridge, "iPad"),
+    ];
+    GWorld {
+        live,
+        bridge,
+        devices,
+        projects,
+        codes: Vec::new(),
+        acted: Vec::new(),
+        fresh: 0,
+        top: Default::default(),
+    }
+}
+
+impl GWorld {
+    fn rows(&self) -> Vec<(String, u64, bool)> {
+        self.live
+            .controller
+            .store()
+            .clear_grants()
+            .unwrap()
+            .into_iter()
+            .map(|g| (g.project_id, g.generation, g.revoked_at.is_some()))
+            .collect()
+    }
+
+    fn fresh_command(&mut self) -> String {
+        self.fresh += 1;
+        format!("g{}", self.fresh)
+    }
+
+    fn verb(revoke: bool) -> &'static str {
+        if revoke {
+            "grant_revoke"
+        } else {
+            "grant_clear"
+        }
+    }
+
+    fn issue(&mut self, dev: usize, project: usize, revoke: bool, cmd: &str) {
+        let r = self.bridge.call(
+            &self.devices[dev],
+            "confirm_code",
+            json!({
+                "subject": {"kind": "grant", "project_id": self.projects[project],
+                            "verb": Self::verb(revoke)},
+                "command_id": cmd,
+            }),
+        );
+        if let Some(text) = r.result.get("code").and_then(Value::as_str) {
+            let bound = r.result["grant"]["generation"].as_u64().unwrap();
+            self.codes.push(GCode {
+                text: text.to_string(),
+                dev,
+                project,
+                revoke,
+                bound,
+            });
+        }
+    }
+
+    fn spend(&mut self, dev: usize, code: Option<usize>, project: usize, revoke: bool, cmd: &str) {
+        let text = match code {
+            Some(i) => self.codes[i].text.clone(),
+            None => format!("pfc1-{}", "0".repeat(32)),
+        };
+        let before = self.rows();
+        let r = self.bridge.call(
+            &self.devices[dev],
+            Self::verb(revoke),
+            json!({"project_id": self.projects[project], "code": text, "command_id": cmd}),
+        );
+        let after = self.rows();
+        let new_act = r.ok && r.result["replayed"] == false;
+        if !new_act {
+            assert_eq!(
+                before, after,
+                "a refused or replayed spend changed a row: {r:?}"
+            );
+            return;
+        }
+        // It acted: at most once for a code, and only on what the code bound.
+        assert!(!self.acted.contains(&text), "a code acted twice");
+        self.acted.push(text.clone());
+        let c = self
+            .codes
+            .iter()
+            .find(|c| c.text == text)
+            .expect("a code that acted was issued");
+        assert_eq!(c.dev, dev, "another device's code acted");
+        assert_eq!(c.project, project, "a code acted on another project");
+        assert_eq!(c.revoke, revoke, "a code acted for another verb");
+        let touched = after.len() - before.len()
+            + after
+                .iter()
+                .filter(|row| {
+                    before
+                        .iter()
+                        .any(|b| b.0 == row.0 && b.1 == row.1 && b.2 != row.2)
+                })
+                .count();
+        assert_eq!(touched, 1, "one row moved: {before:?} -> {after:?}");
+        let pid = &self.projects[project];
+        if revoke {
+            assert!(
+                after.contains(&(pid.clone(), c.bound, true)),
+                "the revoke ended another generation than it bound"
+            );
+        } else {
+            assert!(
+                after.contains(&(pid.clone(), c.bound, false)),
+                "the clear gave another generation than it bound"
+            );
+        }
+    }
+
+    fn step(&mut self, s: &GStep) {
+        match s {
+            GStep::Issue {
+                dev,
+                project,
+                revoke,
+                cmd,
+            } => self.issue(*dev, *project, *revoke, &format!("c{cmd}")),
+            GStep::Spend {
+                dev,
+                code,
+                project,
+                revoke,
+                cmd,
+            } => {
+                let code = (*code < self.codes.len()).then_some(*code);
+                self.spend(*dev, code, *project, *revoke, &format!("c{cmd}"))
+            }
+            GStep::SpendLatest { dev } => {
+                let latest = (0..self.codes.len())
+                    .rev()
+                    .find(|&i| self.codes[i].dev == *dev);
+                if let Some(i) = latest {
+                    let (project, revoke) = (self.codes[i].project, self.codes[i].revoke);
+                    let cmd = self.fresh_command();
+                    self.spend(*dev, Some(i), project, revoke, &cmd);
+                } else {
+                    let cmd = self.fresh_command();
+                    self.issue(*dev, 0, false, &cmd);
+                }
+            }
+            GStep::CliGrant { project } => {
+                let _ = self
+                    .live
+                    .cli(&["grant", "clear", "--project", &self.projects[*project]]);
+            }
+            GStep::CliRevoke { project } => {
+                let _ = self
+                    .live
+                    .cli(&["grant", "revoke", "--project", &self.projects[*project]]);
+            }
+            GStep::RemoveProject { project } => {
+                let _ = self
+                    .live
+                    .cli(&["project", "remove", &self.projects[*project]]);
+            }
+            GStep::RevokeDevice { dev } => {
+                let _ = self.live.cli(&["device", "revoke", &self.devices[*dev].id]);
+            }
+            GStep::Ttl => self
+                .live
+                .controller
+                .advance_confirm_clock(TTL + Duration::from_secs(1)),
+        }
+        // The invariants that hold after every step: at most one live row of a project, and a
+        // generation only rises, one at a time.
+        let rows = self.rows();
+        for p in &self.projects {
+            let of: Vec<&(String, u64, bool)> = rows.iter().filter(|r| &r.0 == p).collect();
+            assert!(
+                of.iter().filter(|r| !r.2).count() <= 1,
+                "two live rows of {p}: {rows:?}"
+            );
+            let top = of.iter().map(|r| r.1).max().unwrap_or(0);
+            assert_eq!(top as usize, of.len(), "a generation was skipped: {rows:?}");
+            let held = self.top.entry(p.clone()).or_insert(0);
+            assert!(top >= *held, "a generation fell: {rows:?}");
+            *held = top;
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 12, failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn a_grant_code_acts_once_and_only_on_what_it_bound(steps in proptest::collection::vec(gstep(), 1..16)) {
+        let mut w = gworld();
+        for s in &steps {
+            w.step(s);
+        }
+    }
+}
+
+/// The fixed sequence behind the property: a code spent on the project it bound gives generation 1,
+/// and the same code on its second spend, with a new command ID, acts on nothing.
+#[test]
+fn a_grant_code_that_was_spent_acts_on_nothing_again() {
+    let mut w = gworld();
+    w.issue(0, 0, false, "x1");
+    assert_eq!(w.codes.len(), 1);
+    w.spend(0, Some(0), 0, false, "x2");
+    assert_eq!(w.rows(), vec![(w.projects[0].clone(), 1, false)]);
+    w.spend(0, Some(0), 0, false, "x3");
+    assert_eq!(w.rows().len(), 1);
+}

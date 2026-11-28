@@ -1096,7 +1096,9 @@ wakes the project's Orchestrator for the requests that wait below the line (`req
 - **Ledger lines**, in `controller.ledger`: `grant_clear <P-n> agent=orchestrator generation=<g>
   by=cli command=<id>` and `grant_revoke <P-n> generation=<g> by=cli command=<id>`. A refused
   command writes its refusal line as the other controller commands do. No line holds a token.
-- **No grant verb is on the device allowlist** (`api.md`, "The allowlist").
+- **`grant_clear` and `grant_revoke` are on the device allowlist with a confirm code**; `grant_list` is not (`api.md`,
+  "The device verbs"). A paired device that gives or ends the grant runs the command kinds of `grant clear` and
+  `grant revoke`, and its ledger lines read `by=<D-n>` in place of `by=cli`.
 
 ## `device`
 

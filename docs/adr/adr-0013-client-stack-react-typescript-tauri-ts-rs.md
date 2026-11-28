@@ -1022,3 +1022,60 @@ Each waits for the `macos-app` CI job of the item's PR or for d34's walk on the 
   notification.
 - A click on a notification opens Needs you at the request that it names.
 - The capability file works beside the app's own commands and the stream's `Channel`, which need no capability.
+
+## Amendment, 2026-11-28 (Proposed): the clear grant in the app, the line on each card and the settled rows
+
+`r2.s3.w5`, the last item of the spine `r2.s3`. **Status: Proposed;** the close of the spine marks it Accepted. It
+follows the approved frames 13a to 13i of the page "R2 Orchestrator Grant" at canvas version `1795860316-ffd5`. The
+text above this amendment does not change, except that the page "Answered today" is now "Done today". It goes with
+ADR-0012's amendment of the same date.
+
+- **13a, 13b: the line on each card.** Every request card has a line row: which side of the line the request is on,
+  and what that means. Above the line only the operator settles it. Below the line, a project with a live grant
+  has the Orchestrator told (and the row says when it was told); a project with none offers the grant. The row
+  takes no button from the card. The dock has the same row, tighter.
+- **13c: Done today and the settled row.** A request the Orchestrator settled is its own row, with a violet edge:
+  "Settled by the Orchestrator", the act in plain words (from the stored settle record and the request's cause,
+  never from a block string), the Orchestrator's reason, the side, the time, and Details. It offers no act. The
+  operator's own rows are unchanged.
+- **13d: the grant line.** Each project's block on the Projects page starts with a line: "Off", or "On since
+  <time> · given from <device>"; "What it allows" opens the allows text, the wake bound and the halted-run and
+  confirm-code lines at once; Give the grant opens the dialog, and End the grant is one press.
+- **13e: the start card.** A card whose project holds no live grant offers a toggle, off by default. With it on,
+  Start workflow arms the run and then gives the grant with the same press.
+- **13f: Settings.** The section "The Orchestrator, below the line" holds four keys; `chat.self_turn_cap` has a new
+  sentence.
+- **13g: the chat.** The controller's wake block is its own box, and the turn it started shows a row for each
+  request the Orchestrator settled.
+- **13h: the states.** The collapsed states of the line, the three forms of the wake bound, "Giving…", refused,
+  not connected, and the line for a server that does not run Linux.
+- **13i: the Give dialog.** The title, what it allows, the bound, Give the grant and Cancel. It has no code field:
+  the confirm code is fetched and spent with nothing on screen.
+- **The transport.** `grantClear` and `grantRevoke` go through the one `verb` command: both names are on the
+  allowlist, so no Tauri command is added and the desktop app's `verb` command carries them with no edit
+  (ADR-0012, amended; `docs/contracts/ui-transport.md`).
+- **Styles.** `styles/grant.css` holds the new rules, with tokens only: mint for Give and the operator's acts,
+  violet for what the Orchestrator did, amber for "Above the line", red text for End. The canvas declares no
+  transition on these parts, so none is added.
+- **Shots.** d25 (`scripts/demo/ui-screens.sh`) passes with 28 screens. The eight new ones are `13b-line-rows`,
+  `13c-settled-rows`, `13d-projects-grant`, `13e-start-card-grant`, `13f-settings-orchestrator`, `13g-chat-wake`,
+  `13h-grant-states` and `13i-give-dialog`; twelve earlier ones were renewed because their screens changed.
+
+### Verified claims (`r2.s3.w5`)
+
+- The grant press makes two calls in order, with a fresh command ID for each, and each retry rule holds:
+  `grant-line.test.tsx`, `grants-state.test.ts`. The start card makes four calls with the toggle on and two with it
+  off: `start-card-grant.test.tsx`.
+- The line rows, the settled rows, the act words, the wake block and the Settings section have a Vitest file each
+  (`needs-you-line`, `settled-rows`, `chat-wake`, `settings-orchestrator`).
+- The d38 demo (`scripts/demo/ui-orchestrator-settles.sh`) runs the whole path against a real controller: it gives
+  the grant from the page, lets a child settle a stall below the line, answers the question above the line, ends
+  the grant, and reads the ledgers; no confirm code is in a ledger, a log, the page's storage or a URL.
+
+### Unverified claims (`r2.s3.w5`)
+
+Each waits for the `macos-app` CI job of the item's PR, or for the canvas walk on the MacBook at the spine's close.
+- The new shots match the canvas by eye on the Mac, and the motion (the sidebar's and the dock's width, the
+  switches, the avatars and the working ring) matches the canvas's `transition` and `animation`.
+- The Mac app's `verb` command carries the two new verbs with no edit.
+- The per-server form of the not-connected state (13h) is not built: the app pairs one server.

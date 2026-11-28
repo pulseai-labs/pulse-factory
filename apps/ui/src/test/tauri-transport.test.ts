@@ -98,6 +98,12 @@ describe("the Tauri transport invokes the command of each method's name", () => 
     // r2.s11.w5: the notice acknowledgement is one more verb, with no new command.
     await t.noticeAck({ position: 4, outcome: "shown" });
     expect(invoke).toHaveBeenLastCalledWith("verb", { name: "notice_ack", args: { position: 4, outcome: "shown" } });
+    // r2.s3.w5: the two grant verbs are two more verbs, with no new command.
+    const grant = { project_id: "P-1", code: "pfc1-0123", command_id: "c-3" };
+    await t.grantClear(grant);
+    expect(invoke).toHaveBeenLastCalledWith("verb", { name: "grant_clear", args: grant });
+    await t.grantRevoke(grant);
+    expect(invoke).toHaveBeenLastCalledWith("verb", { name: "grant_revoke", args: grant });
     // No new command of its own for any of them: the names are in the `verb` payload only.
     const commands = invoke.mock.calls.map(([c]) => c as string);
     expect(new Set(commands)).toEqual(new Set(["verb"]));

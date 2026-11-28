@@ -7,4 +7,10 @@ import type { ServerRef } from "./ServerRef";
  * device. A host fills the first three fields and the router fills the device. `server` is absent
  * from an answer of an older server, so a client still parses it.
  */
-export type ApiStatus = { schema_version: number, version: string, key_spki_sha256: string, device: DeviceRecord | null, server?: ServerRef, };
+export type ApiStatus = { schema_version: number, version: string, key_spki_sha256: string, device: DeviceRecord | null, server?: ServerRef, 
+/**
+ * The controller's operating system as its config holds it (`linux`, `macos`, ...). Left out by
+ * a server that does not send it. The app reads it to say that a server that does not run Linux
+ * settles nothing below the line yet (`r2.s3.w5`).
+ */
+os?: string, };

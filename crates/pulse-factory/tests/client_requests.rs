@@ -181,7 +181,9 @@ fn expect_empty_snapshot(api: &rig::Api, c: &Client, stream: &mut ChatStream) {
         matches!(f, RequestFrame::Requests { .. })
     });
     match first {
-        RequestFrame::Requests { requests, claim } => {
+        RequestFrame::Requests {
+            requests, claim, ..
+        } => {
             assert!(requests.is_empty() && claim.is_none());
         }
         other => panic!("{other:?}"),

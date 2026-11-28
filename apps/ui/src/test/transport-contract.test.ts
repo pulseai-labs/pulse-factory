@@ -312,6 +312,31 @@ const CASES: Array<{
     run: (t) => t.noticeAck({ position: 9, outcome: "blocked" }),
     result: { schema_version: 1, device: "D-1", position: 9, outcome: "blocked", admitted: true },
   },
+  // r2.s3.w5: the two grant verbs go through the one `verb` command too.
+  {
+    method: "grantClear",
+    verb: "grant_clear",
+    viaVerb: true,
+    args: { project_id: "P-1", code: "pfc1-x", command_id: "c-21" },
+    run: (t) => t.grantClear({ project_id: "P-1", code: "pfc1-x", command_id: "c-21" }),
+    result: {
+      schema_version: 1,
+      replayed: false,
+      grant: { project_id: "P-1", agent_id: "orchestrator", generation: 1, granted_by: "device D-1 (MacBook)", granted_at: "2026-11-28T10:00:00Z", live: true },
+    },
+  },
+  {
+    method: "grantRevoke",
+    verb: "grant_revoke",
+    viaVerb: true,
+    args: { project_id: "P-1", code: "pfc1-y", command_id: "c-22" },
+    run: (t) => t.grantRevoke({ project_id: "P-1", code: "pfc1-y", command_id: "c-22" }),
+    result: {
+      schema_version: 1,
+      replayed: false,
+      grant: { project_id: "P-1", agent_id: "orchestrator", generation: 1, granted_by: "device D-1 (MacBook)", granted_at: "2026-11-28T10:00:00Z", revoked_by: "device D-1 (MacBook)", revoked_at: "2026-11-28T11:00:00Z", live: false },
+    },
+  },
   {
     method: "runList",
     verb: "run_list",
@@ -343,6 +368,7 @@ const NATIVE: unknown[] = [
   { event: "frame", frame: { type: "caught", session_id: "S-1", last_seq: 6 } },
   { event: "frame", frame: { type: "delta", session_id: "S-1", text: "hi" } },
   { event: "request_frame", frame: { type: "requests", requests: [], claim: null } },
+  { event: "request_frame", frame: { type: "grants", grants: [] } },
   { event: "notice_frame", frame: { type: "notice", notice: { position: 3, event: "opened", request: "R-12", revision: 1, run: "R-1", kind: "stop", text: "Unit u1 stopped.", created_at: "2026-11-22T10:00:00Z", sends: 1 } } },
   { event: "reconnecting", after: 6, retry_in_ms: 4000, reason: "the server is stopping" },
   { event: "closed", error: { kind: "unauthorized", message: "this device was revoked; pair it again" } },
@@ -439,6 +465,9 @@ describe.each(RIGS)("the %s transport", (_name, makeRig) => {
         { event: "request_frame", frame: { type: "requests", requests: 3, claim: null } },
         { event: "request_frame", frame: { type: "claim", claim: "bad" } },
         { event: "request_frame", frame: { type: "claim" } },
+        // A `grants` frame whose `grants` is no array is dropped (r2.s3.w5).
+        { event: "request_frame", frame: { type: "grants", grants: "none" } },
+        { event: "request_frame", frame: { type: "grants" } },
         // A notice frame of another shape is dropped, never a closed stream.
         { event: "notice_frame" },
         { event: "notice_frame", frame: { type: "requests", requests: [], claim: null } },

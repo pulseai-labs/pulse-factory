@@ -45,7 +45,7 @@ export interface SessionEnded { replayed: boolean; session_id: string; note: str
 export interface StreamOptions { session?: string | null; after?: number }
 export type StreamEvent =
   | { event: 'frame'; frame: ChatFrame }
-  | { event: 'request_frame'; frame: RequestFrame }   // r1.s4.w3: requests, request, claim
+  | { event: 'request_frame'; frame: RequestFrame }   // r1.s4.w3: requests, request, claim; r2.s3.w5: grants
   | { event: 'notice_frame'; frame: NoticeFrame }     // r2.s11.w5: a notice of a request (api.md)
   | { event: 'reconnecting'; after: number; retry_in_ms: number; reason: string }
   | { event: 'closed'; error: { kind: TransportErrorKind; message: string } };
@@ -74,6 +74,9 @@ export interface Transport {
   settingsSet(args: SettingsSetArgs): Promise<SettingChanged>;
   settingsUnset(args: SettingsUnsetArgs): Promise<SettingChanged>;
   runList(): Promise<RunList>;
+  // r2.s3.w5: give or end a project's clear grant, each with a confirm code (api.md, "The device verbs")
+  grantClear(args: DeviceGrantArgs): Promise<GrantChanged>;
+  grantRevoke(args: DeviceGrantArgs): Promise<GrantChanged>;
   // r2.s11.w5: the app's acknowledgement of a notice batch (api.md, "The device verbs", `notice_ack`)
   noticeAck(args: NoticeAckArgs): Promise<NoticeAcked>;
   // r1.s4.w2: the device `arm` of a start card (api.md, "The device `arm`")
@@ -118,10 +121,18 @@ export interface Transport {
   `code_subject`, `subject_moved`, `claim_moved`, `device_revoked`). Both implementations keep it, and
   only a word of that list, on the `TransportError`; an engine refusal after the admission has the
   server's text and no word. The error without a word has the JSON `{"kind", "message"}` as before.
-- **The request frames.** `{ event: 'request_frame', frame }` carries a `requests`, `request` or `claim`
-  frame of the one stream (next sections), beside `frame` and not inside it, so every consumer of a
+- **The request frames.** `{ event: 'request_frame', frame }` carries a `requests`, `request`, `claim` or
+  (`r2.s3.w5`) `grants` frame of the one stream (next sections), beside `frame` and not inside it, so every consumer of a
   `ChatFrame` stays as it is. A request frame that does not have its shape is dropped, and the stream
   and the chat it carries go on.
+- **`grantClear` and `grantRevoke` (`r2.s3.w5`).** Two methods, each one `verb<T>(...)` call that returns a
+  `GrantChanged`: the bridge serves `/bridge/verbs/grant_clear` and `/bridge/verbs/grant_revoke`, and
+  `tauri.ts` sends `command("verb", { name: "grant_clear", args })`. Both names are on `pf_api::ALLOWLIST`, so
+  no Tauri command is added and the desktop app's `verb` command carries them with no edit. `DeviceGrantArgs`
+  holds the `project_id`, the confirm `code` from `confirmCode` (subject kind `grant`) and a `command_id`.
+  `confirmCode` with a `grant` subject answers a `ConfirmIssued` whose `grant` is a `GrantShown`. A `grants`
+  frame (`{type: 'grants', grants: ClearGrant[]}`) is parsed like the others and dropped when `grants` is not an
+  array. `status()` answers an `ApiStatus` with an optional `os`.
 - **The notice frames (`r2.s11.w5`).** `{ event: 'notice_frame', frame }` carries a `notice` frame of the one
   stream, beside `frame` and `request_frame`. `parseStreamEvent` accepts it when `frame.type` is `notice` and
   `frame.notice` holds a number `position`, a string `event` and a string `request`; another shape is dropped,
@@ -232,6 +243,19 @@ in `localStorage` under `pf.dock` (`open` or `closed`, read in a `try`, closed b
 keeps the sidebar's. `pf.server-name` (`r1.s6.w1`) is the third key, written when an answer names the server. There is still no chat state in storage. While the link is
 down the add-a-project form is disabled, and the Projects page shows "As of <time>, when <name> was last
 reachable" over the list it holds.
+
+**The grant line, the start card's toggle and the cards (`r2.s3.w5`).** The grant adds no call at start and no
+timer. The grant line of a project (Projects page) reads the live grants from the requests state, which the
+stream's `requests` and `grants` frames and a `requests` read feed: it makes no call to draw. **`settingsGet`**
+is called when a block, the dialog or the start card's toggle opens (once for each open, with the project and
+the agent `orchestrator`; a failed read shows one line and Retry now), and never at page start. **A press makes
+two calls,** `confirmCode` with the `grant` subject, then `grantClear` or `grantRevoke`, each with a fresh
+`command_id`; the code stays in the hook's memory for that one press and is never rendered, stored, logged or put
+in a URL. A start card whose project holds no live grant offers a toggle, off by default: off, the press makes
+the two calls of the arm, as before; on, it makes four in order (`confirmCode`, `arm`, `confirmCode`,
+`grantClear`), and the second pair runs only after an admitted arm. A card of Needs you (and the dock) shows its
+line row from the request's `line` and makes no call to draw it; on a card below the line whose project holds no
+grant, the row's Give the grant opens the dialog in place, and the press makes the same two calls.
 
 **Needs you and the request frames (`r1.s4.w3`, one press at `r1.s5.w4`).** The controller sends the request
 frames on **every** stream, the overview included, so the UI needs no stream of its own for them: the one
@@ -671,3 +695,56 @@ on `pf_api::ALLOWLIST`, so the one `verb` command carries them and no Tauri comm
   focus. `projects.test.tsx`: the header button, no form, and the remove confirm in its three states.
 - `apps/ui/e2e/screens.spec.ts` (d25, 20 screens in all): `2c-projects`, `11e-remove-confirm` and
   `11f-add-project`. `scripts/demo/ui-pair.sh` (d12): add a folder with `git init`, remove it, add it again.
+
+## The grant and the settled rows (`r2.s3.w5`)
+
+The app gives and ends a project's clear grant, shows the line of every request, and shows what the
+Orchestrator settled. It adds two methods (`grantClear`, `grantRevoke`), one stream frame (`grants`) and two
+optional wire fields (`RequestSettled.result`, `ApiStatus.os`); it adds no Tauri command and no timer.
+
+- **The grant line** (Projects, one at the top of each project's block): "Off" or "On since <time> · given
+  from <device>", "What it allows" (the allows text, the wake bound for the project's settings with a line of
+  the three values, and the halted-run and confirm-code lines), Give the grant (opens the dialog; its own Give
+  the grant makes the press) and End the grant (one press, no dialog). The press shows "Giving…" or "Ending…"
+  while it runs. A server whose `os` is not `linux` adds a line that the Orchestrator settles nothing there yet.
+- **The press** is two calls (`confirmCode` with the `grant` subject, then `grantClear` or `grantRevoke`), each
+  with a fresh `command_id`. `unreachable` on the ask shows "Not connected" and Retry now (a new `command_id`);
+  `unreachable` on the spend shows "It may not have arrived" and Retry now (the same code, the same
+  `command_id`); a refusal shows "<server> refused it." with its line and Try again, and `subject_moved` reads
+  `requests` once and offers no Try again. The confirm code is fetched and spent with nothing on screen.
+- **The wake bound** is read from `autopilot.wake`, `autopilot.wakes_per_hour` and `chat.self_turn_cap` when a
+  block, the dialog or the toggle opens. It does not follow a settings change made elsewhere while it is open.
+- **The line row** of a card says which side of the line the request is on (`line`), and, below the line, whether
+  the Orchestrator was told (`woken_at`). **Done today** replaces "Answered today"; a request that the Orchestrator
+  settled is a settled row ("Settled by the Orchestrator", the act in plain words from `settled`, its reason,
+  "Below the line", the time, Details), with no act button. The `resume` words depend on `result`, which is left
+  out while a re-attach is pending.
+- **The chat** draws a `notice` item of code `wake` as the controller's block, and, under the reply of the turn
+  that follows, a row for each request the block lists and this session settled.
+- **Settings** has a section "The Orchestrator, below the line" for four keys, and a new sentence for
+  `chat.self_turn_cap`.
+
+### Verified claims
+
+- The two calls of a press, their order, their fresh command IDs and the retry rules:
+  `apps/ui/src/test/grant-line.test.tsx`, `grants-state.test.ts`.
+- The wake bound text in its four forms: `wake-bound.test.ts`. The settings reads on open, and none at start:
+  `grant-line.test.tsx`, `start-card-grant.test.tsx`.
+- The line row, the settled rows and the act words: `needs-you-line.test.tsx`, `settled-rows.test.tsx`.
+- The start card's toggle (four calls with it on, two with it off, none when a grant is live, the grant press
+  failing after the arm): `start-card-grant.test.tsx`. The chat's wake block and settled rows: `chat-wake.test.tsx`.
+- The Settings section: `settings-orchestrator.test.tsx`. The transport's two methods and the `grants` frame:
+  `transport-contract.test.ts`, `tauri-transport.test.ts`.
+- The whole path against a real controller: `scripts/demo/ui-orchestrator-settles.sh` (d38). The screens:
+  `apps/ui/e2e/screens.spec.ts` (eight new tests, 28 shots).
+
+### Unverified claims
+
+- The eight new shots and the renewed ones are compared with the canvas by eye, on the Mac, at the spine's close
+  (the canvas walk). No test compares them with the canvas.
+- The Mac app's `verb` command carries the two new verbs with no edit: the `macos-app` job of CI builds it, and no
+  run on draco-desk does.
+- The per-server layout of the not-connected state (13h) is not built: the app pairs one server.
+- A card below the line says "may settle", and does not read `authority.clear_acts`: when the setting cuts the
+  cause's acts to none, the Orchestrator is not woken and settles nothing.
+- A request is woken at most once, so "was told at" names the first wake.

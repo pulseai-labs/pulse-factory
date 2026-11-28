@@ -7,16 +7,19 @@
 // the same cards, the dock in `compact` form (328 px: the facts on one line).
 import type {
   ChatSessionRecord,
+  ClearGrant,
   Decision,
   DecisionOption,
   ProjectRecord,
   RequestDetail,
   RequestSummary,
+  RunList,
 } from "@pulse-factory/api-client";
 import { useId, useState, type ReactNode } from "react";
 import { branchText, lastSegment, parseTime } from "../components/chat-format";
 import { clock } from "../components/format";
 import { useNavigation } from "../shell/navigation";
+import type { GrantPressLine, GrantProject } from "../state/grants";
 import { Avatar, Button, Chip, Icon, NotBuilt, StatePill, agentLook } from "../ui";
 import { controlOf, type Act, type ActLine, type Done } from "./useConfirmedAct";
 import { age, cardKind, fieldOf, firstLine, prLabel, questionOf, shortSha, timeAge } from "./format";
@@ -45,6 +48,22 @@ import {
   type TextForm,
 } from "./decision";
 import { hold } from "./held";
+import { LineRow } from "./LineRow";
+
+/** What the line row of a card needs (r2.s3.w5): the live grants, the server's OS, the runs, and the press from the card. */
+export interface CardGrant {
+  /** The live clear grants, by project. */
+  grants: Record<string, ClearGrant>;
+  /** The server's OS from `status`, or `null` when it is not known. */
+  os: string | null;
+  /** The last run list, for a run's project and its halted state; `null` before it is read. */
+  runs: RunList | null;
+  /** The line of each project's press from a card, by project ID. */
+  lines: Record<string, GrantPressLine>;
+  /** "Give <project> the grant…": the page opens the Give dialog in place. */
+  onAskGive(project: GrantProject): void;
+  onRetry(projectId: string): void;
+}
 
 /** Everything a request card needs besides the request itself. */
 export interface CardEnv {
@@ -62,6 +81,8 @@ export interface CardEnv {
   projects: ProjectRecord[] | null;
   /** The server's name as the title bar shows it, for the states of a press. */
   serverName: string;
+  /** The line row's inputs. Left out, a card below the line reads as one whose project holds no grant. */
+  grant?: CardGrant;
   onAct(act: Act): void;
   onRetry(): void;
   onRefresh(): void;
@@ -90,7 +111,7 @@ function OpenPage() {
   );
 }
 
-function Facts(props: { rows: Array<[label: string, value: ReactNode]> }) {
+export function Facts(props: { rows: Array<[label: string, value: ReactNode]> }) {
   return (
     <dl className="ny-facts">
       {props.rows.map(([label, value]) => (
@@ -218,6 +239,7 @@ function MergeCard(props: { request: RequestSummary; env: CardEnv }) {
             <span className="ny-holding-what">{request.blocks.join(", ")}</span>
           </div>
         ) : null}
+        <LineRow request={request} env={env} />
         <BodyError env={env} />
       </div>
       {request.verbs.includes("ack") && !closed ? (
@@ -290,6 +312,7 @@ function RunQuestionCard(props: { request: RequestSummary; env: CardEnv }) {
             ]}
           />
         )}
+        <LineRow request={request} env={env} />
         <BodyError env={env} />
       </div>
       {takesAnswer ? (
@@ -338,6 +361,7 @@ function ParkedCard(props: { request: RequestSummary; env: CardEnv }) {
             ]}
           />
         )}
+        <LineRow request={request} env={env} />
         <BodyError env={env} />
       </div>
       {request.verbs.includes("clear") && env.done === undefined ? (
@@ -374,6 +398,7 @@ function OtherCard(props: { request: RequestSummary; env: CardEnv }) {
           ]}
         />
       )}
+      <LineRow request={request} env={env} />
     </div>
   );
 }
@@ -685,6 +710,7 @@ function BlockQuestionCard(props: { request: RequestSummary; decision: Decision;
           <Facts rows={rows} />
         )}
         <IdChips decision={decision} projectName={names.project} />
+        <LineRow request={request} env={env} />
         <BodyError env={env} />
       </div>
       {open && (shown.length > 0 || keepsOneAct || form !== null || decision.options_error !== undefined || warning !== null) ? (
@@ -831,6 +857,7 @@ function BlockMergeCard(props: { request: RequestSummary; decision: Decision; en
             </div>
           ) : null}
         </div>
+        <LineRow request={request} env={env} />
         <BodyError env={env} />
       </div>
       {!closed && env.line !== undefined ? (

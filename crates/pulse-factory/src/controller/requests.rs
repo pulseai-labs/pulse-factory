@@ -650,7 +650,13 @@ impl Controller {
             .answer
             .as_deref()
             .filter(|_| r.status == RequestStatus::Answered);
-        let settled = stored.and_then(super::settle::settled_of);
+        let mut settled = stored.and_then(super::settle::settled_of);
+        // What the act's effect did, from the stored `settle-result`: left out for an act with no
+        // effect and while the effect has no result (`r2.s3.w5`, call 8).
+        if let (Some(s), Some(view)) = (settled.as_mut(), view) {
+            s.result = pf_engine::claim::stored_result(view, &r.id, r.revision)
+                .map(|o| o.as_str().to_string());
+        }
         let line = stored
             .and_then(super::settle::recorded_line)
             .unwrap_or_else(|| self.line_of_request(handle, view, r).to_string());

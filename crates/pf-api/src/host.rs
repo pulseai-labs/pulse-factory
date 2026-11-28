@@ -46,6 +46,12 @@ pub const ALLOWLIST: &[&str] = &[
     // `r2.s11.w3`: a device tells the controller how far it has dealt with notices. It takes no
     // confirm code: it changes no run state and moves no claim.
     "notice_ack",
+    // `r2.s3.w5`: a device gives and ends a project's clear grant, each with a confirm code that binds
+    // the device, the project, the verb and the grant's generation at issue. The code takes no
+    // claim. `grant_list` and `settle` stay off: a device reads the live grants in `requests` and
+    // in the frames, and only the project's Orchestrator settles.
+    "grant_clear",
+    "grant_revoke",
 ];
 
 /// The words a device verb gives for a refusal, a closed list (`r1.s4.w1`, R7). The controller puts one

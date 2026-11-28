@@ -241,7 +241,7 @@ describe("Needs you: the stream's frames", () => {
     await frame(fake, requestFrames.request(closed("R-1")));
 
     expect(screen.queryByRole("article", { name: "Request R-1" })).toBeNull();
-    const answered = within(main().getByRole("list", { name: "Answered today" }));
+    const answered = within(main().getByRole("list", { name: "Done today" }));
     expect(answered.getByRole("listitem", { name: "Answered R-1" })).toBeTruthy();
   });
   it("drops, on a requests snapshot after a reconnect, a request that closed meanwhile", async () => {
@@ -301,7 +301,7 @@ describe("Needs you: the reads", () => {
     fake.seedRequests([closed("R-1", { answered_at: ago(3) }), closed("R-2", { answered_at: ago(30) })]);
     await openPage(fake);
 
-    const answered = within(await screen.findByRole("list", { name: "Answered today" }));
+    const answered = within(await screen.findByRole("list", { name: "Done today" }));
     expect(answered.getByRole("listitem", { name: "Answered R-1" })).toBeTruthy();
     expect(answered.queryByRole("listitem", { name: "Answered R-2" })).toBeNull();
     expect(main().getByTestId("answered-count").textContent).toBe("1");

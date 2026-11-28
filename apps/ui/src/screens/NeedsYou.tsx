@@ -1,8 +1,8 @@
 // The Needs you page (11d, r1.s5.w4): one centred column of cards, the spine merge first and then the
-// questions, and "Answered today" under them. Each act is one press (Approve merge, Send, Resume): behind
+// questions, and "Done today" under them. Each act is one press (Approve merge, Send, Resume): behind
 // the press the app asks for a fresh confirm code and spends it at once (`needs-you/useConfirmedAct.ts`),
 // so the `client-api-auth` control stays and the confirm panel is gone (G1). The line that named the claim and
-// the list of runs left the page: the claim shows only in Answered today, and the runs are in the sidebar.
+// the list of runs left the page: the claim shows only in Done today, and the runs are in the sidebar.
 //
 // When this page calls (docs/contracts/ui-transport.md, W9): when it opens, `requests {all: true}`, `runList`
 // (for the cards' spine names only), one `show` for each open request of every kind and one `show` for each
@@ -20,6 +20,7 @@ import { clock } from "../components/format";
 import { AnsweredRow } from "../needs-you/AnsweredRow";
 import { BlockedBanner } from "../needs-you/BlockedBanner";
 import { OpenList, chatQuestions } from "../needs-you/OpenList";
+import { SettledRow } from "../needs-you/SettledRow";
 import { useNeedsYou } from "../needs-you/useNeedsYou";
 import { useChat } from "../state/chat";
 import { asTransportError, isDownKind, useConnection } from "../state/connection";
@@ -160,7 +161,7 @@ export function NeedsYou() {
 
         <section className="ny-block" aria-labelledby="ny-answered">
           <div className="ny-block-head">
-            <h3 id="ny-answered">Answered today</h3>
+            <h3 id="ny-answered">Done today</h3>
             <span className="ny-count" data-testid="answered-count">
               {ny.answered.length}
             </span>
@@ -168,21 +169,32 @@ export function NeedsYou() {
           {ny.answered.length === 0 ? (
             <p className="ny-empty">Nothing answered in the last day.</p>
           ) : (
-            <ul className="ny-answered" aria-label="Answered today">
-              {ny.answered.map((r) => (
-                <AnsweredRow
-                  key={r.id}
-                  request={r}
-                  body={ny.bodyFor(r.id)}
-                  detail={ny.bodies.detailOf(r)}
-                  done={ny.acts.done[r.id]}
-                  notice={ny.acts.notices[r.id]}
-                  spine={ny.spineOf(r.run)}
-                  claim={ny.state.claim}
-                  device={server.device}
-                  projects={projects}
-                />
-              ))}
+            <ul className="ny-answered" aria-label="Done today">
+              {ny.answered.map((r) =>
+                r.settled !== undefined ? (
+                  <SettledRow
+                    key={r.id}
+                    request={r}
+                    body={ny.bodyFor(r.id)}
+                    detail={ny.bodies.detailOf(r)}
+                    spine={ny.spineOf(r.run)}
+                    projects={projects}
+                  />
+                ) : (
+                  <AnsweredRow
+                    key={r.id}
+                    request={r}
+                    body={ny.bodyFor(r.id)}
+                    detail={ny.bodies.detailOf(r)}
+                    done={ny.acts.done[r.id]}
+                    notice={ny.acts.notices[r.id]}
+                    spine={ny.spineOf(r.run)}
+                    claim={ny.state.claim}
+                    device={server.device}
+                    projects={projects}
+                  />
+                ),
+              )}
             </ul>
           )}
         </section>

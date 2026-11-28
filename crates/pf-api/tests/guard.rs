@@ -101,6 +101,7 @@ impl ApiHost for Fake {
             key_spki_sha256: hex(&SPKI),
             device: None,
             server: None,
+            os: None,
         }
     }
 

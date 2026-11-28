@@ -1486,6 +1486,7 @@ fn the_scripts_run_no_build_and_hold_no_real_forge_call() {
         "needs-you-api.sh",
         "needs-you-options.sh",
         "orchestrator-settles.sh",
+        "ui-orchestrator-settles.sh",
         "start-api.sh",
     ] {
         let text = std::fs::read_to_string(script(name)).unwrap();

@@ -6,8 +6,18 @@
 //
 // Every block holds the controller's real summary sentence (`summary_of`) and stored roles and stages, never
 // the frames' examples. The data is typed with the generated types, so `npm run typecheck` checks it.
-import type { Decision, DecisionOption, NoticeRecord, RequestDetail, RequestFrame, RequestList, RequestSummary } from "@pulse-factory/api-client";
-import { claimRecord, mergeAck, requestFrames, requestSummary } from "../../../src/test/fake-transport";
+import type {
+  ClearGrant,
+  Decision,
+  DecisionOption,
+  NoticeRecord,
+  RequestDetail,
+  RequestFrame,
+  RequestList,
+  RequestSettled,
+  RequestSummary,
+} from "@pulse-factory/api-client";
+import { claimRecord, clearGrant, mergeAck, requestFrames, requestSummary } from "../../../src/test/fake-transport";
 import type { Verbs } from "./verbs";
 
 const HEAD_SHA = "9c1e7a4b20d5f86e3a71c0b4d2e95f18a6b3c7d0";
@@ -53,11 +63,20 @@ const resumeOption = (id: string, label: string, detail: string, to?: string, by
   by,
 });
 
+/**
+ * The line of a request, as the controller computes it (`requests.md`, "The line"): `below` for a stall and a lost seat, `above` for
+ * every other cause here (a merge that the claim acks is not free). A request with no block is `above`.
+ */
+export function lineOf(cause: string | undefined): "below" | "above" {
+  return cause === "stalled" || cause === "seat_lost" || cause === "host_unreachable" || cause === "merge_checks_red" ? "below" : "above";
+}
+
 /** A request row with the block's cause and summary, as `requests` shows them. */
 function row(id: string, decision: Decision | undefined, patch: Partial<RequestSummary>): RequestSummary {
   return requestSummary(id, {
     run: RUN,
     ...(decision ? { cause: decision.cause, summary: decision.summary } : {}),
+    line: lineOf(decision?.cause),
     ...patch,
   });
 }
@@ -119,10 +138,21 @@ const OPEN_ACK = mergeAck("R-6", {
   blocks: ["w4", "w5"],
   cause: R6_BLOCK.cause,
   summary: R6_BLOCK.summary,
+  line: "above",
 });
 
 const answered = (id: string, kind: string, at: string, patch: Partial<RequestSummary> = {}): RequestSummary =>
-  requestSummary(id, { kind, status: "answered", revision: 2, run: "r0-s18-1", opened_at: "2026-11-08T09:20:00.000Z", answered_at: at, verbs: [], ...patch });
+  requestSummary(id, {
+    kind,
+    status: "answered",
+    revision: 2,
+    run: "r0-s18-1",
+    opened_at: "2026-11-08T09:20:00.000Z",
+    answered_at: at,
+    verbs: [],
+    line: lineOf(patch.cause),
+    ...patch,
+  });
 
 const R2_BLOCK = block({
   cause: "stop_file",
@@ -171,12 +201,10 @@ const R4 = answered("R-4", "merge_ack", "2026-11-08T12:44:00.000Z", {
 });
 const R10 = answered("R-10", "stall", "2026-11-08T13:41:00.000Z", { unit: "w3", stage: "implement", cause: R10_BLOCK.cause, summary: R10_BLOCK.summary });
 
-export const REQUESTS: RequestSummary[] = [R2, R3, R4, R10, OPEN_STOP, OPEN_ACK];
 
 /** A CLI claim: the answered rows of the generation it holds read "CLI · claim session C-2". */
 const CLAIM = claimRecord({ generation: 3, holder: "session C-2", device: null, claimed_at: "2026-11-08T09:30:00.000Z" });
 
-export const REQUEST_LIST: RequestList = { schema_version: 1, open: 2, requests: REQUESTS, claim: CLAIM };
 
 /** What each answered request was answered with (`requests.md`, "The request record"). */
 const BASE_CASES: Case[] = [
@@ -200,6 +228,117 @@ const BASE_CASES: Case[] = [
   ),
   make(OPEN_ACK, R6_BLOCK, { head_branch: "spine/r1.s5", base: "main", head_sha: HEAD_SHA, pr: PR_URL }),
 ];
+
+// ---- the rows the Orchestrator settled (frames 13a and 13c) ----
+
+/** A settle's record: the Orchestrator's session S-3 acted under the grant of P-1, generation 1. */
+const settle = (act: string, reason: string, patch: Partial<RequestSettled> = {}): RequestSettled => ({
+  act,
+  reason,
+  session: "S-3",
+  project: PROJECT,
+  generation: 1,
+  agent: "orchestrator",
+  ...patch,
+});
+
+/** A request the Orchestrator settled: answered, `below` (the line its settle recorded), and `settled` set. */
+function settledCase(id: string, decision: Decision, patch: Partial<RequestSummary>, record: RequestSettled, at: string): Case {
+  const request = answered(id, patch.kind ?? "stall", at, {
+    cause: decision.cause,
+    summary: decision.summary,
+    line: "below",
+    settled: record,
+    ...patch,
+  });
+  return make(request, decision, {}, { verb: "settle", ...record });
+}
+
+const refsOf = (unit: string | null, stage: string) => ({ project: PROJECT, run: "r0-s18-1", ...(unit === null ? {} : { unit }), stage });
+
+const SETTLED_CASES: Case[] = [
+  settledCase(
+    "R-41",
+    block({ cause: "stalled", summary: "W-5 stalled at build in S-2 store schema.", refs: refsOf("w5", "build"), attempt: 2, about: { role: "implementer", unit: "w5" } }),
+    { unit: "w5", stage: "build", opened_at: "2026-11-08T13:50:00.000Z" },
+    settle("clear", "It had no output for 25 minutes, but its last step was a long test run, so a new launch should go on."),
+    "2026-11-08T14:12:00.000Z",
+  ),
+  settledCase(
+    "R-42",
+    block({ cause: "seat_lost", summary: "The seat of W-6 was lost at stage build.", refs: refsOf("w6", "build"), about: { role: "implementer", unit: "w6" } }),
+    { kind: "seat_lost", unit: "w6", stage: "build", opened_at: "2026-11-08T13:20:00.000Z" },
+    settle("resume", "The seat's process is gone from its host, so the unit starts fresh at its stage."),
+    "2026-11-08T14:02:00.000Z",
+  ),
+  settledCase(
+    "R-43",
+    block({ cause: "host_unreachable", summary: "The host of W-7's seat did not answer at stage build.", refs: refsOf("w7", "build"), about: { role: "implementer", unit: "w7" } }),
+    { kind: "seat_lost", unit: "w7", stage: "build", opened_at: "2026-11-08T13:25:00.000Z" },
+    settle("resume", "The host answers again and still holds the seat, so the controller attaches to it.", { result: "attached" }),
+    "2026-11-08T13:58:00.000Z",
+  ),
+  settledCase(
+    "R-44",
+    block({ cause: "host_unreachable", summary: "The host of W-8's seat did not answer at stage build.", refs: refsOf("w8", "build"), about: { role: "implementer", unit: "w8" } }),
+    { kind: "seat_lost", unit: "w8", stage: "build", opened_at: "2026-11-08T13:30:00.000Z" },
+    settle("resume", "The host came back with no seat for this unit, so the stage starts fresh.", { result: "gone" }),
+    "2026-11-08T13:50:00.000Z",
+  ),
+  settledCase(
+    "R-45",
+    block({ cause: "merge_checks_red", summary: "The checks of the PR pulseai-labs/pulse-factory#81 of unit w9 are red.", refs: refsOf(null, "merge"), attempt: 0, takes_text: false }),
+    { kind: "merge_failed", unit: null, stage: "merge", opened_at: "2026-11-08T13:10:00.000Z" },
+    settle("rerun_check", "One check failed on a network timeout and the rest are green, so the checks run again on the same head."),
+    "2026-11-08T13:40:00.000Z",
+  ),
+  settledCase(
+    "R-46",
+    block({ cause: "stalled", summary: "W-3 stalled at review in S-2 store schema.", refs: refsOf("w3", "review"), attempt: 2, about: { role: "reviewer", unit: "w3" } }),
+    { unit: "w3", stage: "review", opened_at: "2026-11-08T13:00:00.000Z" },
+    settle("redispatch", "The review found the failing test belongs to the fix stage, so the unit goes back there.", { to_stage: "fix" }),
+    "2026-11-08T13:30:00.000Z",
+  ),
+  settledCase(
+    "R-47",
+    block({ cause: "merge_conflict", summary: "The PR pulseai-labs/pulse-factory#82 of unit w2 conflicts with its base.", refs: refsOf(null, "merge"), attempt: 0, takes_text: false }),
+    { kind: "merge_failed", unit: null, stage: "merge", opened_at: "2026-11-08T12:50:00.000Z" },
+    settle("resolve_conflict", "The conflict is in two generated files, so a seat resolves it at the conflict stage."),
+    "2026-11-08T13:20:00.000Z",
+  ),
+];
+
+/** Every row the Orchestrator settled, in the order 13c draws them. The base holds R-41 only. */
+export const SETTLED = Object.fromEntries(SETTLED_CASES.map((c): [string, Case] => [c.request.id, c]));
+
+export const REQUESTS: RequestSummary[] = [R2, R3, R4, R10, (SETTLED["R-41"] as Case).request, OPEN_STOP, OPEN_ACK];
+
+export const REQUEST_LIST: RequestList = { schema_version: 1, open: 2, requests: REQUESTS, claim: CLAIM };
+
+/** The answered rows of the base, then every settled row: the page 13c draws (Done today). */
+export function settledList(): RequestList {
+  const answeredRows = REQUESTS.filter((r) => r.status === "answered");
+  const extra = SETTLED_CASES.map((c) => c.request).filter((r) => !answeredRows.some((a) => a.id === r.id));
+  return { schema_version: 1, open: 0, requests: [...answeredRows, ...extra], claim: CLAIM };
+}
+
+/**
+ * R-49 (13g): the stall that the chat's wake lists, settled by S-2, the session of that chat. It is in no list: the
+ * 13g test sends it as a `request` frame with the wake, so no other screen holds it.
+ */
+export const WOKEN_CASE: Case = settledCase(
+  "R-49",
+  block({ cause: "stalled", summary: "W-5 stalled at build in S-2 store schema.", refs: { project: PROJECT, run: RUN, unit: "w5", stage: "build" }, attempt: 2, about: { role: "implementer", unit: "w5" } }),
+  { unit: "w5", stage: "build", opened_at: "2026-11-08T14:30:00.000Z" },
+  settle("clear", "It had no output for 25 minutes, but its last step was a long test run, so a new launch should go on.", { session: "S-2" }),
+  "2026-11-08T14:46:20.000Z",
+);
+
+/** A live grant of the project: the fixtures' one grant, given from the CLI at 09:30. */
+export const GRANT_P1: ClearGrant = clearGrant(PROJECT, { granted_by: "cli", granted_at: "2026-11-08T09:30:00.000Z" });
+
+/** The time the Orchestrator was told of R-21 (13b): after it opened, before the page's clock. */
+export const WOKEN_AT = "2026-11-08T14:21:00.000Z";
 
 // ---- the cases the base does not hold (frames 12a to 12c) ----
 
@@ -322,6 +461,12 @@ export const CASES: Record<string, Case> = Object.fromEntries(
         ],
       },
     ),
+    // 13b: a stall in a project that holds no grant (pilot-fourseat), beside R-21's, which has one
+    make(
+      row("R-48", { ...STALL, summary: "The seat of unit w2 stalled at stage build (attempt 2) after its one relaunch.", refs: { project: "P-2", run: RUN, unit: "w2", stage: "build" }, about: { role: "implementer", unit: "w2" } }, run1("stall", { unit: "w2", stage: "build", opened_at: T(42), reason: "the seat stalled" })),
+      { ...STALL, summary: "The seat of unit w2 stalled at stage build (attempt 2) after its one relaunch.", refs: { project: "P-2", run: RUN, unit: "w2", stage: "build" }, about: { role: "implementer", unit: "w2" } },
+      {},
+    ),
     // 12b: the question states
     make(row("R-31", { ...R5_BLOCK, options: [], recommended: undefined, summary: "Unit w2 stopped at stage implement and wrote a stop file." }, { unit: "w2", stage: "implement", opened_at: T(1), reason: "the implementer asks a question" }), { ...R5_BLOCK, options: [], recommended: undefined }, { stop_text: QUESTION }),
     make(
@@ -362,7 +507,7 @@ export const CASES: Record<string, Case> = Object.fromEntries(
       { stop_text: "Should the cache key include the locale?\n\nOptions:\n- Yes\n- No, and drop the cache" },
     ),
     // 12b: a request with no block (opened before the upgrade)
-    make(requestSummary("R-35", { run: RUN, unit: "w7", stage: "build", opened_at: T(6), reason: "the implementer asks a question" }), undefined, { stop_text: "May the migration run before the deploy?" }),
+    make(requestSummary("R-35", { run: RUN, unit: "w7", stage: "build", opened_at: T(6), reason: "the implementer asks a question", line: "above" }), undefined, { stop_text: "May the migration run before the deploy?" }),
     // 12c: the other cards
     make(row("R-22", PARK_DECLARED, run1("park", { unit: "w1", stage: "review", opened_at: T(20), reason: "the reviewer parked and asks for a decision" })), PARK_DECLARED, {}),
     make(row("R-23", PARK_NOTHING, run1("park", { unit: "w3", stage: "review", opened_at: T(30), reason: "the reviewer parked and asks for a decision" })), PARK_NOTHING, {}),
@@ -381,10 +526,12 @@ export const SCREENS = {
   page: ["R-15", "R-18", "R-20", "R-21"],
   questionStates: ["R-31", "R-32", "R-33", "R-34", "R-35"],
   otherCards: ["R-22", "R-23", "R-24", "R-25", "R-26", "R-27"],
+  /** 13b: a stall woken in a project with the grant, a stall in a project with none, a park and a question above the line. */
+  lineRows: ["R-21", "R-48", "R-22", "R-32"],
 } as const;
 
 /** What `show` answers, by request ID: the base's and the cases'. */
-export const DETAILS: Record<string, RequestDetail> = Object.fromEntries([...BASE_CASES, ...Object.values(CASES)].map((c): [string, RequestDetail] => [c.request.id, c.detail]));
+export const DETAILS: Record<string, RequestDetail> = Object.fromEntries([...BASE_CASES, ...SETTLED_CASES, WOKEN_CASE, ...Object.values(CASES)].map((c): [string, RequestDetail] => [c.request.id, c.detail]));
 
 /** The request frame that opens every stream: the snapshot of the requests and the claim. */
 export const REQUESTS_FRAME: RequestFrame = requestFrames.requests(REQUESTS, CLAIM);
@@ -423,7 +570,35 @@ export const verbs: Verbs = {
   },
   // The code is test data and never shown: the app keeps it in memory for one press.
   confirm_code: (args) => {
-    const subject = (args as { subject?: { request?: string } }).subject;
+    const subject = (args as { subject?: { kind?: string; request?: string; project_id?: string; verb?: string; proposal?: string; plan_sha256?: string } }).subject;
+    if (subject?.kind === "grant") {
+      const names: Record<string, string> = { "P-1": "pulse-factory", "P-2": "pilot-fourseat" };
+      const project = subject.project_id ?? "";
+      return {
+        schema_version: 1,
+        replayed: false,
+        code: `pfc1-${"0".repeat(31)}2`,
+        expires_at: "2026-11-08T14:57:00.000Z",
+        device: "D-1",
+        generation: null,
+        holder: null,
+        subject: { request: project, revision: 0, kind: subject.verb ?? "", run: "", unit: null, reason: "" },
+        grant: { project_id: project, project_name: names[project] ?? project, verb: subject.verb ?? "grant_clear", generation: 1 },
+      };
+    }
+    if (subject?.kind === "arm") {
+      return {
+        schema_version: 1,
+        replayed: false,
+        code: `pfc1-${"0".repeat(31)}3`,
+        expires_at: "2026-11-08T14:57:00.000Z",
+        device: "D-1",
+        generation: null,
+        holder: null,
+        subject: { request: subject.proposal ?? "", revision: 0, kind: "start", run: "", unit: null, reason: "start spine r1.s5" },
+        start: { proposal: subject.proposal ?? "", session: "S-2", project_id: PROJECT, spine: "r1.s5", plan_sha256: subject.plan_sha256 ?? "" },
+      };
+    }
     const detail = typeof subject?.request === "string" ? DETAILS[subject.request] : undefined;
     if (detail === undefined) throw new Error(`confirm_code: no fixture for request ${String(subject?.request)}`);
     return {

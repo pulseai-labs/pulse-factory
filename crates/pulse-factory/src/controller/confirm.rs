@@ -14,7 +14,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use pf_api::types::ConfirmIssued;
+use pf_api::types::{ConfirmIssued, GrantVerb};
 use pf_engine::port::store::{RequestKind, RequestStatus, Store};
 use serde_json::Value;
 
@@ -91,6 +91,15 @@ pub enum Subject {
         verb: RequestVerb,
         head_sha: Option<String>,
     },
+    /// A project's clear grant and the verb that gives or ends it (`r2.s3.w5`). `generation` is the
+    /// generation the act will touch, read at issue: the next one for `grant_clear`, the open row's
+    /// for `grant_revoke`. A grant code binds no claim. A call's own subject carries 0 there: the
+    /// generation is checked by `fresh`, as an ack's head SHA is.
+    Grant {
+        project: String,
+        verb: GrantVerb,
+        generation: u64,
+    },
 }
 
 impl Subject {
@@ -134,6 +143,19 @@ impl Subject {
                             "the head of the PR of request {id} moved since the code was issued"
                         ));
                     }
+                }
+                Ok(())
+            }
+            Subject::Grant {
+                project,
+                verb,
+                generation,
+            } => {
+                let now = controller.grant_target(project, *verb)?;
+                if now != *generation {
+                    return Err(format!(
+                        "the clear grant of {project} moved since the code was issued: it is at generation {now}, and the code was issued for generation {generation}"
+                    ));
                 }
                 Ok(())
             }
@@ -419,9 +441,22 @@ fn same_target(code: &Subject, call: &Subject) -> bool {
                 plan_sha256: hb,
             },
         ) => a == b && ha == hb,
-        // An arm code on a request verb, or a request code on `arm`: another subject.
-        (Subject::Arm { .. }, Subject::Request { .. })
-        | (Subject::Request { .. }, Subject::Arm { .. }) => false,
+        // The project and the verb must be equal. The generation is checked by `Subject::fresh`.
+        (
+            Subject::Grant {
+                project: a,
+                verb: va,
+                ..
+            },
+            Subject::Grant {
+                project: b,
+                verb: vb,
+                ..
+            },
+        ) => a == b && va == vb,
+        // A code of one subject on a call of another: a request code on `arm` or on a grant verb, an
+        // arm code on a request verb or a grant verb, a grant code on a request verb or `arm`.
+        _ => false,
     }
 }
 

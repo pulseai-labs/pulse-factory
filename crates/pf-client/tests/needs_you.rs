@@ -14,8 +14,9 @@ use pf_api::guard::{GuardConfig, system_clock};
 use pf_api::host::{StreamEnd, StreamEvent as Feed, StreamRefusal};
 use pf_api::types::{
     ApiStatus, ConfirmCodeArgs, ConfirmSubjectArg, ConfirmVerb, DeviceAckArgs, DeviceAnswerArgs,
-    DeviceClearArgs, DeviceRecord, PairResult, RequestFrame, RequestsArgs, RunListArgs, ServerRef,
-    SettingValue, SettingsGetArgs, SettingsSetArgs, SettingsUnsetArgs, ShowArgs,
+    DeviceClearArgs, DeviceGrantArgs, DeviceRecord, PairResult, RequestFrame, RequestsArgs,
+    RunListArgs, ServerRef, SettingValue, SettingsGetArgs, SettingsSetArgs, SettingsUnsetArgs,
+    ShowArgs,
 };
 use pf_api::{ApiHost, Refusal, RequestRecord, router_with, tls};
 use pf_client::error::{ClientError, ErrorKind, Route, error_from_status};
@@ -80,6 +81,7 @@ impl ApiHost for Fake {
             key_spki_sha256: self.spki_hex.clone(),
             device: None,
             server: Some(self.server()),
+            os: None,
         }
     }
 
@@ -909,4 +911,66 @@ async fn a_changed_key_on_confirm_code_is_key_changed_and_the_host_saw_no_call()
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::KeyChanged);
     assert!(server.fake.calls().is_empty(), "no call reached the host");
+}
+
+// ---- the grant verbs (`r2.s3.w5`) -------------------------------------------------------------------
+
+fn grant_args() -> DeviceGrantArgs {
+    DeviceGrantArgs {
+        project_id: "P-1".into(),
+        code: CODE.into(),
+        command_id: "c-7".into(),
+    }
+}
+
+fn changed(live: bool) -> Value {
+    json!({"schema_version": 1, "replayed": false, "grant": {
+        "project_id": "P-1", "agent_id": "orchestrator", "generation": 1,
+        "granted_by": "device D-1 (MacBook)", "granted_at": "2026-11-28T10:00:00.000Z",
+        "live": live}})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grant_clear_and_grant_revoke_post_their_args_and_decode_the_row() {
+    let server = Server::start().await;
+    let c = client(&server);
+    server.fake.answer("grant_clear", ok(changed(true)));
+    server.fake.answer("grant_revoke", ok(changed(false)));
+    let given = c.transport.grant_clear(grant_args()).await.unwrap();
+    assert!(given.grant.live && !given.replayed);
+    assert_eq!(given.grant.granted_by, "device D-1 (MacBook)");
+    let ended = c.transport.grant_revoke(grant_args()).await.unwrap();
+    assert!(!ended.grant.live);
+    assert_eq!(
+        server.fake.calls(),
+        vec![
+            (
+                "grant_clear".to_string(),
+                json!({"project_id": "P-1", "code": CODE, "command_id": "c-7"})
+            ),
+            (
+                "grant_revoke".to_string(),
+                json!({"project_id": "P-1", "code": CODE, "command_id": "c-7"})
+            ),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_text_that_holds_the_code_of_a_grant_call_is_replaced() {
+    let server = Server::start().await;
+    let c = client(&server);
+    for verb in ["grant_clear", "grant_revoke"] {
+        server.fake.answer(
+            verb,
+            refused_with(Some("code_unknown"), &format!("no such code {CODE}")),
+        );
+    }
+    let e = c.transport.grant_clear(grant_args()).await.unwrap_err();
+    assert_eq!(e.message, "the server answered 422");
+    assert_eq!(e.refusal.as_deref(), Some("code_unknown"));
+    assert!(!format!("{e:?}").contains(CODE));
+    let e = c.transport.grant_revoke(grant_args()).await.unwrap_err();
+    assert_eq!(e.message, "the server answered 422");
+    assert!(!format!("{e:?}").contains(CODE));
 }

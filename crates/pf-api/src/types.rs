@@ -175,6 +175,12 @@ pub struct ApiStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub server: Option<ServerRef>,
+    /// The controller's operating system as its config holds it (`linux`, `macos`, ...). Left out by
+    /// a server that does not send it. The app reads it to say that a server that does not run Linux
+    /// settles nothing below the line yet (`r2.s3.w5`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub os: Option<String>,
 }
 
 /// The body of every error answer of the API. It never holds a token, a code or a key.
@@ -982,6 +988,12 @@ pub struct RequestSettled {
     #[ts(type = "number")]
     pub generation: u64,
     pub agent: String,
+    /// What the act's effect did, from the stored `settle-result` (`ran`, `attached`, `gone`,
+    /// `failed` or `unknown`). Left out for an act with no effect, and while the effect has no
+    /// result (`r2.s3.w5`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub result: Option<String>,
 }
 
 /// The answer of `settle`. `replayed` is true when the settle was admitted before: `settled` is then
@@ -1171,6 +1183,25 @@ pub enum ConfirmVerb {
     Ack,
 }
 
+/// The two verbs that give and end the clear grant: the verb of a `grant` confirm code (`r2.s3.w5`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(rename_all = "snake_case")]
+pub enum GrantVerb {
+    GrantClear,
+    GrantRevoke,
+}
+
+impl GrantVerb {
+    /// The verb's name on the wire and in the ledger.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GrantVerb::GrantClear => "grant_clear",
+            GrantVerb::GrantRevoke => "grant_revoke",
+        }
+    }
+}
+
 /// What a confirm code is for. The tag `kind` names the subject, so a later subject is a new tag and
 /// not a new field. A request subject binds the request, its revision, the verb and the verb's own
 /// parameters: for `answer` the SHA-256 of the answer text (64 lower-case hex digits: the text never
@@ -1202,6 +1233,10 @@ pub enum ConfirmSubjectArg {
         proposal: String,
         plan_sha256: String,
     },
+    /// A project's clear grant and the verb that gives or ends it. The device names the project and
+    /// the verb; the controller reads the generation at issue and binds it. A grant code takes no
+    /// claim (`r2.s3.w5`).
+    Grant { project_id: String, verb: GrantVerb },
 }
 
 /// The arguments of `confirm_code`.
@@ -1265,6 +1300,30 @@ pub struct ConfirmIssued {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub start: Option<StartShown>,
+    /// A grant code: the typed facts of the grant it binds. Absent for a request code and an arm code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub grant: Option<GrantShown>,
+}
+
+/// The grant a `grant` code binds, as the app shows it: the project, the verb and the generation the
+/// code was issued for (`r2.s3.w5`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct GrantShown {
+    pub project_id: String,
+    pub project_name: String,
+    pub verb: GrantVerb,
+    #[ts(type = "number")]
+    pub generation: u64,
+}
+
+/// The arguments of `grant_clear` and `grant_revoke` from a paired device: the project, a confirm
+/// code from a `grant` subject, and a command ID (`r2.s3.w5`). The answer is `GrantChanged`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DeviceGrantArgs {
+    pub project_id: String,
+    pub code: String,
+    pub command_id: String,
 }
 
 /// The proposal an arm code binds, as the dialog shows it.
@@ -1492,11 +1551,18 @@ pub enum RequestFrame {
     Requests {
         requests: Vec<RequestSummary>,
         claim: Option<ClaimRecord>,
+        /// The live clear grants, with the rule of `RequestList.grants`: left out when none is
+        /// live (`r2.s3.w5`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<ClearGrant>>", optional)]
+        grants: Vec<ClearGrant>,
     },
     /// A request opened, was revised, answered or withdrawn.
     Request { request: RequestSummary },
     /// The current claim changed.
     Claim { claim: Option<ClaimRecord> },
+    /// The set of live clear grants changed: all of them, as the live set stands now (`r2.s3.w5`).
+    Grants { grants: Vec<ClearGrant> },
 }
 
 // ------------------------------------------------------------------ the notice frame (r2.s11.w3)
@@ -1692,6 +1758,9 @@ pub fn export_all(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError> {
     ShowArgs::export_all(cfg)?;
     ConfirmVerb::export_all(cfg)?;
     ConfirmSubjectArg::export_all(cfg)?;
+    GrantVerb::export_all(cfg)?;
+    GrantShown::export_all(cfg)?;
+    DeviceGrantArgs::export_all(cfg)?;
     ConfirmCodeArgs::export_all(cfg)?;
     ConfirmSubjectShown::export_all(cfg)?;
     ConfirmIssued::export_all(cfg)?;

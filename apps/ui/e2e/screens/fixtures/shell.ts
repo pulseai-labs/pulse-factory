@@ -21,6 +21,7 @@ export const STATUS: ApiStatus = {
   key_spki_sha256: "b7".repeat(32),
   device: THIS_DEVICE,
   server: { ...SERVER, name: SERVER_NAME },
+  os: "linux",
 };
 
 export const SESSION_LIST: SessionList = {

@@ -116,6 +116,8 @@ pub(super) fn settled_of(answer: &str) -> Option<RequestSettled> {
         project: grant.get("project")?.as_str()?.to_string(),
         generation: grant.get("generation")?.as_u64()?,
         agent: grant.get("agent")?.as_str()?.to_string(),
+        // The effect's result is read in `summary_in`, not from the stored answer.
+        result: None,
     })
 }
 

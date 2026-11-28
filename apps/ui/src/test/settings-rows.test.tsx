@@ -462,9 +462,11 @@ describe("a failed read", () => {
 });
 
 describe("the page names no key", () => {
-  it("has no setting key in Settings.tsx", () => {
+  it("names no chat policy key in Settings.tsx but the one 13f words (r2.s3.w5: chat.self_turn_cap's sentence)", () => {
     const source = readFileSync(resolve(import.meta.dirname, "../screens/Settings.tsx"), "utf8");
-    expect(source).not.toMatch(/self_turn_cap|deny_commands|propose_per_min|chat\.[a-z_]+/);
+    // r2.s3.w5 (step 16) names the four keys of the Orchestrator's section and `chat.self_turn_cap`, whose text 13f
+    // changes. Every other chat key stays unnamed, and a key the server adds later shows with no change here.
+    expect(source).not.toMatch(/deny_commands|propose_per_min|chat\.(?!self_turn_cap)[a-z_]+/);
   });
 });
 

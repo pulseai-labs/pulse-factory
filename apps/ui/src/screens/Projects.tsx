@@ -6,6 +6,7 @@
 import type { ChatSessionRecord, ProjectRecord } from "@pulse-factory/api-client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AddProject } from "../components/AddProject";
+import { GrantLine } from "../components/GrantLine";
 import { RemoveButton, RemoveConfirm, RemovedLine } from "../components/RemoveProject";
 import { branchText } from "../components/chat-format";
 import { costLabel } from "../components/cost";
@@ -76,6 +77,7 @@ function ProjectBlock(props: {
         </Button>
         <RemoveButton project={p} open={confirming} onOpen={() => setConfirming(true)} />
       </div>
+      <GrantLine project={p} />
       {confirming ? (
         <RemoveConfirm project={p} projects={projects} onCancel={() => setConfirming(false)} onRemoved={onRemoved} />
       ) : null}
