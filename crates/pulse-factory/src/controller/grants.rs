@@ -161,11 +161,17 @@ impl Controller {
         };
         let id = args.project_id.as_str();
         let content = serde_json::to_string(&GrantContent { project_id: id }).unwrap_or_default();
-        let plan = match self.plan_grant_clear(id, &args.command_id, &GrantBy::Cli) {
-            Ok(plan) => plan,
-            Err(why) => return Response::err(why),
+        // The plan reads the grant rows and the command commits from that read. A device's spend does
+        // the same under `claim_lock`, between its code's generation check and its plan, so the CLI
+        // takes the lock too: no grant can move between a device's two reads (`r2.s3.w5`, C1).
+        let outcome = {
+            let _one_at_a_time = lock(&self.claim_lock);
+            match self.plan_grant_clear(id, &args.command_id, &GrantBy::Cli) {
+                Ok(plan) => self.run_command(GRANT_CLEAR, &args.command_id, content, plan),
+                Err(why) => return Response::err(why),
+            }
         };
-        match self.run_command(GRANT_CLEAR, &args.command_id, content, plan) {
+        match outcome {
             Ok((admission, replayed)) => {
                 let response = self.grant_answer(&admission, replayed);
                 // A grant that has just been given wakes the project's Orchestrator for the
@@ -223,11 +229,14 @@ impl Controller {
         };
         let id = args.project_id.as_str();
         let content = serde_json::to_string(&GrantContent { project_id: id }).unwrap_or_default();
-        let plan = match self.plan_grant_revoke(id, &args.command_id, &GrantBy::Cli) {
-            Ok(plan) => plan,
-            Err(why) => return Response::err(why),
+        // Under `claim_lock`, as `verb_grant_clear` is: see the note there.
+        let response = {
+            let _one_at_a_time = lock(&self.claim_lock);
+            match self.plan_grant_revoke(id, &args.command_id, &GrantBy::Cli) {
+                Ok(plan) => self.grant_command(GRANT_REVOKE, &args.command_id, content, plan),
+                Err(why) => return Response::err(why),
+            }
         };
-        let response = self.grant_command(GRANT_REVOKE, &args.command_id, content, plan);
         // The app reads the live grants from the frames (`r2.s3.w5`).
         self.publish_request_frames();
         response
