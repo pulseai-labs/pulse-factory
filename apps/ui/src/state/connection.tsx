@@ -78,6 +78,8 @@ export interface Connection {
   server: PairedServer;
   /** The name of the server that the last `status()` answer gave, or `null` before the first. */
   learnedName: string | null;
+  /** The OS the last `status()` answer named (`linux`, `macos`, …), or `null` before the first or from an older server (r2.s3.w5). */
+  os: string | null;
   /** Keeps the `server` of a `status()` answer: the name shows at once at every site that reads it. */
   noteServer(server: ServerRef | undefined): void;
   link: Link;
@@ -132,6 +134,7 @@ export function ConnectionProvider(props: {
   const [epoch, setEpoch] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [learnedName, setLearnedName] = useState<string | null>(null);
+  const [os, setOs] = useState<string | null>(null);
   const [projects, setProjectsState] = useState<ProjectRecord[] | null>(null);
   const [projectsAt, setProjectsAt] = useState<number | null>(null);
   const retrying = useRef(false);
@@ -206,6 +209,7 @@ export function ConnectionProvider(props: {
       const answer = await transport.status();
       if (!alive.current) return;
       noteServer(answer.server);
+      setOs(answer.os ?? null);
       setLastCallMs(Math.max(0, Math.round(performance.now() - t0)));
       setLastReachedAt(Date.now());
       setLink({ state: "up" });
@@ -251,7 +255,10 @@ export function ConnectionProvider(props: {
     if (mounted.current) return;
     mounted.current = true;
     call((t) => t.status()).then(
-      (answer) => noteServer(answer.server),
+      (answer) => {
+        noteServer(answer.server);
+        if (alive.current) setOs(answer.os ?? null);
+      },
       () => {
         // A down kind reached `noteDown` already; any other refusal leaves the address as the name.
       },
@@ -292,6 +299,7 @@ export function ConnectionProvider(props: {
     () => ({
       server,
       learnedName,
+      os,
       noteServer,
       link,
       lastCallMs,
@@ -307,7 +315,7 @@ export function ConnectionProvider(props: {
       projectsAt,
       setProjects,
     }),
-    [server, learnedName, noteServer, link, lastCallMs, lastReachedAt, epoch, now, call, noteDown, retryNow, forget, onPairAgain, projects, projectsAt, setProjects],
+    [server, learnedName, os, noteServer, link, lastCallMs, lastReachedAt, epoch, now, call, noteDown, retryNow, forget, onPairAgain, projects, projectsAt, setProjects],
   );
 
   return <Ctx.Provider value={value}>{props.children}</Ctx.Provider>;

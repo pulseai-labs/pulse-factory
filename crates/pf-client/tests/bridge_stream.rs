@@ -81,6 +81,7 @@ impl ApiHost for Fake {
             key_spki_sha256: self.spki_hex.clone(),
             device: None,
             server: Some(self.server()),
+            os: None,
         }
     }
 
@@ -623,4 +624,36 @@ async fn a_notice_frame_reaches_the_page_as_one_event_in_order_and_notice_ack_re
             json!({"position": 7, "outcome": "shown"})
         )]
     );
+}
+
+/// AC-4 of `r2.s3.w5`: a `grants` frame of the server reaches the page as one `request_frame` event,
+/// between the other events and in the order sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grants_frame_reaches_the_page_as_one_request_frame_event_in_order() {
+    let rig = Rig::start(true).await;
+    let mut reply = rig.get("/bridge/stream?session=S-1&after=0", "").await;
+    let tx = rig.fake.wait_feed(0).await;
+    let grants = Feed::Frame(
+        json!({"type": "grants", "grants": [{
+            "project_id": "P-1", "agent_id": "orchestrator", "generation": 1,
+            "granted_by": "device D-1 (MacBook)", "granted_at": "2026-11-28T10:00:00.000Z",
+            "live": true
+        }]})
+        .to_string(),
+    );
+    tx.send(item(1)).await.unwrap();
+    tx.send(grants).await.unwrap();
+    tx.send(caught(1)).await.unwrap();
+    let first = reply.event(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(first["frame"]["type"], "item");
+    let second = reply.event(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(second["event"], "request_frame", "{second}");
+    assert_eq!(second["frame"]["type"], "grants");
+    assert_eq!(second["frame"]["grants"][0]["project_id"], "P-1");
+    assert_eq!(
+        second["frame"]["grants"][0]["granted_by"],
+        "device D-1 (MacBook)"
+    );
+    let third = reply.event(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(third["frame"]["type"], "caught");
 }

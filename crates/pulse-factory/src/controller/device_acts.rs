@@ -17,7 +17,8 @@
 use pf_api::host::REFUSALS;
 use pf_api::types::{
     ConfirmCodeArgs, ConfirmIssued, ConfirmSubjectArg, ConfirmSubjectShown, ConfirmVerb,
-    DeviceAckArgs, DeviceAnswerArgs, DeviceClearArgs, DeviceRecord, RequestActed, SCHEMA_VERSION,
+    DeviceAckArgs, DeviceAnswerArgs, DeviceClearArgs, DeviceRecord, GrantVerb, RequestActed,
+    SCHEMA_VERSION,
 };
 use pf_engine::claim::{
     AnswerAct, StoredOption, claim_effects, device_holder, holder_device, sha256_hex, stored_option,
@@ -180,6 +181,9 @@ impl Controller {
             "arm" => self.device_arm(device, &request.args),
             // A device acknowledges the notices it was sent (`r2.s11.w3`).
             "notice_ack" => self.device_notice_ack(&device.id, &request.args),
+            // A device gives and ends a project's clear grant with a confirm code (`r2.s3.w5`).
+            "grant_clear" => self.device_grant(device, GrantVerb::GrantClear, &request.args),
+            "grant_revoke" => self.device_grant(device, GrantVerb::GrantRevoke, &request.args),
             _ => {
                 use pf_ipc::Handler;
                 self.handle(request)
@@ -244,6 +248,9 @@ impl Controller {
                 plan_sha256,
             } => {
                 return self.device_confirm_arm(device, &args.command_id, &proposal, &plan_sha256);
+            }
+            ConfirmSubjectArg::Grant { project_id, verb } => {
+                return self.device_confirm_grant(device, &args.command_id, &project_id, verb);
             }
         };
         // Fail closed: with no random bytes there is no code, and no admission.
@@ -552,6 +559,7 @@ impl Controller {
             generation,
             holder,
             start: None,
+            grant: None,
             subject: ConfirmSubjectShown {
                 request: row.id.clone(),
                 revision,

@@ -344,14 +344,21 @@ and the rules that `settle` reads.
 - **Who gives and ends it.** Only the operator: `grant clear` gives the grant, `grant revoke` ends
   it, and `grant list` reads it (`cli.md`, `grant`). The two that change it pass the caller check
   of "The caller check" and take no claim: a chat or a seat that calls one is refused, and neither
-  reads a claim token. No grant verb is on the device allowlist.
+  reads a claim token. A paired device gives or ends the grant with a confirm code (`api.md`, "The
+  device verbs"): the code binds the device, the project, the verb and the grant's generation at issue,
+  and takes no claim.
 - **A revoke commits when the controller's commands are stopped.** The controller refuses every
   command when its ledger cannot be appended to, except a device revoke and a grant revoke. Those
   commit to the store at once, and the ledger line waits in the outbox for the next start. A new
-  grant is refused there like every other command.
+  grant is refused there like every other command, a device's too (the issue of its `grant_clear`
+  code is refused). A device can end the grant there: the issue of its `grant_revoke` code (the kind
+  `grant_revoke_code`) and the revoke both commit.
 - **The ledger lines**, in `controller.ledger`, one for each admitted command:
   `grant_clear <P-n> agent=orchestrator generation=<g> by=cli command=<id>` and
-  `grant_revoke <P-n> generation=<g> by=cli command=<id>`. A replay of a command ID returns the
+  `grant_revoke <P-n> generation=<g> by=cli command=<id>`. A device's act writes the same line with
+  `by=<D-n>` in place of `by=cli`, and the row's `granted_by` or `revoked_by` is the device's holder
+  label (`device D-1 (MacBook)`). The issue of a device's code is one more line, `confirm_code <D-n>
+  project=<P-n> verb=<verb> generation=<g> command=<id>`. A replay of a command ID returns the
   first record and writes no line.
 - **Refusals.** `grant clear` is refused for a project the store does not hold, for a removed
   project, and for a project whose grant is live (`project <P-n> already holds the clear grant
@@ -741,6 +748,18 @@ generic over its subject: `r1.s4.w2` adds the `arm` variant and nothing else cha
   again from the proposal's package snapshot and compares `plan_sha256` before anything runs
   (`api.md`, `arm`): a plan that changed since the card is `subject_moved`, and the card is
   `failed`.
+- **The `grant` subject** (`r2.s3.w5`). A code can bind a project's clear grant instead of a request:
+  the project, the verb (`grant_clear` or `grant_revoke`) and the grant's generation at issue, which is
+  the next generation for a clear and the open row's for a revoke. A grant code takes no claim: it binds
+  no claim generation, the spend reads no claim, and the grant act leaves the claim with its holder. It
+  is refused `subject_moved` at issue when the project is unknown or removed, when a `grant_clear` finds
+  the grant already live, and when a `grant_revoke` finds none open. At the spend, `Subject::fresh`
+  reads the generation again, and a grant that moved since the issue (the CLI gave, ended or gave it
+  again) is `subject_moved` with the text `the clear grant of <P-n> moved since the code was issued: it
+  is at generation <g>, and the code was issued for generation <h>`. `code_subject` is judged across all
+  subjects: the project and the verb must equal the call's, and a grant code spent on `answer`, `clear`,
+  `ack` or `arm`, and a request code or an arm code spent on a grant verb, are each `code_subject`. No
+  confirm code is in any ledger, frame or error.
 - **Code text.** 16 random bytes from the controller's random device, shown as `pfc1-` and 32
   lower-case hex digits. With no random bytes there is no code and no admission. The answer of
   `confirm_code` is the only place the text appears. The controller keeps only its SHA-256.

@@ -319,7 +319,7 @@ pulse-factory grant list                   # P-1  generation 1  granted by cli a
    `requests --json` holds a `grants` key with the live ones.
 
 Only the operator gives or ends a grant: a chat or a seat that calls `grant clear` or `grant revoke` is refused.
-Neither verb takes a claim. `halt` does not end a grant, and no grant verb is on the device allowlist.
+Neither verb takes a claim. `halt` does not end a grant; a paired device can give or end it in the app, with a confirm code.
 Each grant and each revoke is one line of `<state dir>/controller.ledger`.
 
 ## Settle a request below the line

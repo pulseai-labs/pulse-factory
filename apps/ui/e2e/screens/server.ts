@@ -44,6 +44,8 @@ export interface FixtureServer {
   hold(verb: string): void;
   /** The notices the stream sends after its request frame, as `notice_frame` events (12f). They hold the notice text and IDs only. */
   setNotices(notices: NoticeRecord[]): void;
+  /** One more stream event to every stream that is open now, as a live frame (13e: the result of an arm; 13g: a wake). */
+  emit(event: unknown): void;
   close(): Promise<void>;
 }
 
@@ -173,6 +175,7 @@ export async function startFixtureServer(uiDir: string): Promise<FixtureServer> 
   const held = new Set<string>();
   let notices: NoticeRecord[] = [];
   const sockets = new Set<Socket>();
+  const streams = new Set<http.ServerResponse>();
 
   const json = (res: http.ServerResponse, body: unknown) => {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "content-security-policy": CSP });
@@ -195,8 +198,9 @@ export async function startFixtureServer(uiDir: string): Promise<FixtureServer> 
         // The request frame is the `requests` answer of this test, so a test that replaces the list sees it
         // on the stream too (the page applies a snapshot from either).
         if (event.event === "request_frame" && Object.hasOwn(overlays, "requests")) {
-          const list = answerOf("requests", {}).value as { requests: unknown[]; claim: unknown };
-          send({ event: "request_frame", frame: { type: "requests", requests: list.requests, claim: list.claim } });
+          const list = answerOf("requests", {}).value as { requests: unknown[]; claim: unknown; grants?: unknown[] };
+          const grants = list.grants === undefined ? {} : { grants: list.grants };
+          send({ event: "request_frame", frame: { type: "requests", requests: list.requests, claim: list.claim, ...grants } });
         }
         if (event.event === "request_frame") {
           for (const notice of notices) send({ event: "notice_frame", frame: { type: "notice", notice } });
@@ -204,7 +208,11 @@ export async function startFixtureServer(uiDir: string): Promise<FixtureServer> 
       }
     }
     // The stream stays open until the page closes it.
-    req.on("close", () => res.end());
+    streams.add(res);
+    req.on("close", () => {
+      streams.delete(res);
+      res.end();
+    });
   }
 
   async function bridge(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
@@ -216,7 +224,8 @@ export async function startFixtureServer(uiDir: string): Promise<FixtureServer> 
     if (route === "POST /bridge/status") {
       if (mode === "unreachable" && statusAnswered) return unreachable(res);
       statusAnswered = true;
-      ok(res, STATUS);
+      // A test may change the status (13h: a server that runs macOS) with `overlay({ status })`.
+      ok(res, Object.hasOwn(overlays, "status") ? overlays.status : STATUS);
       // The page has read the answer before the held calls fail: two responses on two connections can arrive in
       // either order, and a failure that the page read first would be cleared by the answer.
       setTimeout(firstStatusDone, 250);
@@ -294,6 +303,9 @@ export async function startFixtureServer(uiDir: string): Promise<FixtureServer> 
     },
     setNotices: (next) => {
       notices = next;
+    },
+    emit: (event) => {
+      for (const res of streams) res.write(`data: ${JSON.stringify(event)}\n\n`);
     },
     setMode: (next) => {
       mode = next;

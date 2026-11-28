@@ -11,9 +11,11 @@ import type {
   DeviceAnswerArgs,
   DeviceArmArgs,
   DeviceClearArgs,
+  DeviceGrantArgs,
   DeviceRecord,
   FolderList,
   FolderListArgs,
+  GrantChanged,
   NoticeAckArgs,
   NoticeAcked,
   NoticeFrame,
@@ -147,7 +149,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 /**
  * A request frame, when its fields have the shape the requests state reads: `requests` an array and
  * `claim` an object or null; `request` an object with a string `id`, a number `revision` and a string
- * `status`; `claim` an object or null. Anything else is `null` and is dropped (never a closed stream).
+ * `status`; `claim` an object or null; `grants` an array. Anything else is `null` and is dropped (never a closed stream).
  */
 function parseRequestFrame(value: unknown): RequestFrame | null {
   if (!isObject(value)) return null;
@@ -163,6 +165,8 @@ function parseRequestFrame(value: unknown): RequestFrame | null {
     }
     case "claim":
       return "claim" in value && nullableObject(value.claim) ? (value as unknown as RequestFrame) : null;
+    case "grants":
+      return Array.isArray(value.grants) ? (value as unknown as RequestFrame) : null;
     default:
       return null;
   }
@@ -249,6 +253,13 @@ export interface Transport {
   arm(args: DeviceArmArgs): Promise<ArmActed>;
   /** Tells the server what this device did with the notices up to `position`: `shown` or `blocked` (r2.s11.w5). */
   noticeAck(args: NoticeAckArgs): Promise<NoticeAcked>;
+  /**
+   * Gives the project's clear grant, with a code from `confirmCode` (subject kind `grant`). The code binds the
+   * device, the project, the verb and the grant's generation, and takes no claim (r2.s3.w5).
+   */
+  grantClear(args: DeviceGrantArgs): Promise<GrantChanged>;
+  /** Ends the project's clear grant, with a code from `confirmCode` (subject kind `grant`). */
+  grantRevoke(args: DeviceGrantArgs): Promise<GrantChanged>;
   /**
    * Opens the chat stream. It never rejects for a stream failure: every failure arrives as one
    * `closed` event. The native side pushes and reconnects (with the last `seq` it holds), so the

@@ -79,3 +79,24 @@ async fn a_refused_verb_never_connects() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
+
+/// `r2.s3.w5`: the two grant verbs are on the allowlist and build a post to their path with the
+/// arguments as sent.
+#[test]
+fn grant_clear_and_grant_revoke_build_a_post_to_their_path() {
+    for verb in ["grant_clear", "grant_revoke"] {
+        let args = json!({ "project_id": "P-1", "code": "pfc1-x", "command_id": "c-1" });
+        let r = verb_request(verb, &args).unwrap();
+        assert_eq!(r.method, "POST");
+        assert_eq!(r.path, format!("/v1/verbs/{verb}"));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&r.body.unwrap()).unwrap(),
+            args
+        );
+    }
+    // `grant_list` and `settle` stay off the allowlist (G10).
+    for verb in ["grant_list", "settle"] {
+        let e = verb_request(verb, &json!({})).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::BadRequest, "{verb}");
+    }
+}

@@ -94,6 +94,7 @@ impl ApiHost for Fake {
             key_spki_sha256: hex(&SPKI),
             device: None,
             server: None,
+            os: None,
         }
     }
 }
@@ -474,6 +475,9 @@ async fn every_verb_off_the_allowlist_answers_403_and_names_the_verb_without_rea
         "settings_unset",
         // `r2.s11.w3`: a device tells the controller how far it has dealt with notices.
         "notice_ack",
+        // `r2.s3.w5`: a device gives and ends a project's clear grant, each with a confirm code.
+        "grant_clear",
+        "grant_revoke",
     ] {
         assert!(ALLOWLIST.contains(&verb), "{verb} is not on the allowlist");
     }
@@ -489,6 +493,10 @@ async fn every_verb_off_the_allowlist_answers_403_and_names_the_verb_without_rea
         "api_status",
         "session_redact",
         "session_items",
+        // `r2.s3.w5`: a device reads the live grants in `requests` and in the frames, and only the
+        // project's Orchestrator settles (G10).
+        "grant_list",
+        "settle",
     ] {
         assert!(
             !ALLOWLIST.contains(&verb),
@@ -721,4 +729,75 @@ async fn status_answers_the_version_the_key_and_the_calling_device() {
     let text = String::from_utf8_lossy(&reply.body).to_string();
     assert!(!text.contains(TOKEN));
     assert!(!text.contains(&token_sha256(TOKEN).unwrap()));
+}
+
+#[tokio::test]
+async fn the_grant_verbs_are_on_the_allowlist_once_and_grant_list_and_settle_stay_off() {
+    // `r2.s3.w5`: the two verbs reach `call` through the token check and the peer guard like any
+    // verb. `grant_list` and `settle` answer 403 and never reach `call` (G10).
+    for verb in ["grant_clear", "grant_revoke"] {
+        assert_eq!(
+            ALLOWLIST.iter().filter(|v| **v == verb).count(),
+            1,
+            "{verb}"
+        );
+        assert!(pf_api::host::is_allowed(verb));
+    }
+    let (app, fake) = rig();
+    let body = json!({ "project_id": "P-1", "code": "pfc1-x", "command_id": "c-1" });
+    for verb in ["grant_clear", "grant_revoke"] {
+        let path = format!("/v1/verbs/{verb}");
+        let reply = send(
+            &app,
+            request(
+                "POST",
+                &path,
+                Some(TOKEN),
+                serde_json::to_vec(&body).unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK, "{verb}: {}", reply.error());
+        // A token that is not the device's is 401 and never reaches the host.
+        let reply = send(
+            &app,
+            request("POST", &path, Some(&"0".repeat(64)), b"{}".to_vec()),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{verb}");
+        let reply = send(&app, request("POST", &path, None, b"{}".to_vec())).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{verb}");
+    }
+    assert_eq!(
+        fake.seen.lock().unwrap().calls,
+        [
+            ("grant_clear".to_string(), body.clone()),
+            ("grant_revoke".to_string(), body.clone())
+        ]
+    );
+    for verb in ["grant_list", "settle"] {
+        let path = format!("/v1/verbs/{verb}");
+        let reply = send(&app, request("POST", &path, Some(TOKEN), b"{}".to_vec())).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{verb}");
+        assert!(reply.error().contains(verb), "{}", reply.error());
+    }
+    assert_eq!(calls(&fake), 2);
+
+    // A refusal of a grant verb carries its word into the 422 body.
+    let mut refused =
+        pf_ipc::Response::err("project P-1 already holds the clear grant (generation 1)");
+    refused.result = json!({ "refusal": "subject_moved" });
+    *fake.answer.lock().unwrap() = refused;
+    let reply = send(
+        &app,
+        request(
+            "POST",
+            "/v1/verbs/grant_clear",
+            Some(TOKEN),
+            serde_json::to_vec(&body).unwrap(),
+        ),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(reply.json()["refusal"], "subject_moved", "{}", reply.json());
 }

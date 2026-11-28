@@ -14,6 +14,8 @@ const PAGES: Array<[name: string, text: string, screen: string]> = [
   ["needs-you.css", read(join(SRC, "styles", "needs-you.css")), "screens/NeedsYou.tsx"],
   ["agents.css", read(join(SRC, "styles", "agents.css")), "screens/Agents.tsx"],
   ["settings.css", read(join(SRC, "styles", "settings.css")), "screens/Settings.tsx"],
+  // r2.s3.w5: the grant line, the Give dialog, the line row, the settled row and the chat's wake block.
+  ["grant.css", read(join(SRC, "styles", "grant.css")), "components/GrantLine.tsx"],
 ];
 
 const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");

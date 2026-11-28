@@ -11,10 +11,25 @@
 //
 // The fixture server stands in for the bridge's answers (`e2e/screens/server.ts`, test data for a
 // rendering check). The journey lines d12, d19 and d23 keep the real controller, API and bridge.
-import type { RunList, SessionList } from "@pulse-factory/api-client";
+import type { RunList, SessionList, SettingsView } from "@pulse-factory/api-client";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { requestFrames } from "../src/test/fake-transport";
 import { CONTRACT, openUnderContract, settle, type Recorder } from "./screens/contract";
-import { NOTICE, SCREENS, listOf, pick } from "./screens/fixtures";
+import {
+  GRANT_P1,
+  NOTICE,
+  REQUEST_LIST,
+  SCREENS,
+  SETTINGS,
+  START_RESULT_FRAME,
+  STATUS,
+  WAKE_FRAMES,
+  WOKEN_AT,
+  WOKEN_CASE,
+  listOf,
+  pick,
+  settledList,
+} from "./screens/fixtures";
 import { Refused, clearOverlay, overlay, startFixtureServer, type FixtureServer, type Mode } from "./screens/server";
 
 test.use({
@@ -110,7 +125,10 @@ test.describe("chat", () => {
    * 11a, which the shared runtime fixture does not declare: this block adds it through `overlay`, as every
    * screen of the block needs it. `working` makes the session work (a newer record wins in the app).
    */
-  async function openChat(page: Page, options: { working?: boolean } = {}): Promise<void> {
+  async function openChat(page: Page, options: { working?: boolean; granted?: boolean } = {}): Promise<void> {
+    // The card of 11a, 11b and 6b shows the toggle of 13e while the project holds no grant. A test about something else
+    // (11b) gives the project the grant, so its card is the one it was.
+    if (options.granted) overlay({ requests: () => ({ ...REQUEST_LIST, grants: [GRANT_P1] }) });
     overlay({
       session_list: (base: unknown) => {
         const list = base as SessionList;
@@ -167,7 +185,7 @@ test.describe("chat", () => {
   });
 
   test("11b-end-session: End session asked while the agent works", async ({ page }) => {
-    await openChat(page, { working: true });
+    await openChat(page, { working: true, granted: true });
     await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
     await page.getByRole("group", { name: "Chat header" }).getByRole("button", { name: "End session" }).click();
     await compare(page, "11b-end-session.png", page.getByRole("group", { name: "Confirm end" }));
@@ -201,7 +219,7 @@ test.describe("needs-you", () => {
     await expect(main.getByTestId("kind-label").first()).toBeVisible();
     await expect(main.getByRole("button", { name: "Approve merge" })).toBeVisible();
     await expect(main.getByRole("button", { name: "Open session" })).toBeVisible();
-    await expect(main.getByRole("list", { name: "Answered today" }).getByText("CLI · claim session C-2").first()).toBeVisible();
+    await expect(main.getByRole("list", { name: "Done today" }).getByText("CLI · claim session C-2").first()).toBeVisible();
     await compare(page, "3f-needs-you.png", main.getByRole("button", { name: "Approve merge" }));
   });
 
@@ -343,5 +361,201 @@ test.describe("projects", () => {
     await dialog.getByRole("button", { name: /^scratch/ }).click();
     await expect(dialog.getByText("Tip: make it a git repository")).toBeVisible();
     await compare(page, "11f-add-project.png", dialog.getByRole("button", { name: "Add project" }));
+  });
+});
+
+/**
+ * The grant (r2.s3.w5, frames 13b to 13i): the line on each card, the settled rows, the grant line of a project, the toggle on a
+ * start card, the Orchestrator section of Settings, the chat's wake block and the states of the grant line. The base holds no live
+ * grant (the `requests` read leaves `grants` out, as the server does); a test that needs one overlays `requests` with it.
+ */
+test.describe("grant", () => {
+  /** Overlays `requests` with `list`, so the stream's frame carries the same rows and grants. */
+  const showList = (list: ReturnType<typeof listOf>, grants = [GRANT_P1]) => overlay({ requests: () => ({ ...list, grants }) });
+
+  async function openNeedsYou(page: Page, height: number): Promise<Locator> {
+    await page.setViewportSize({ width: CONTRACT.viewport.width, height });
+    await open(page);
+    await rail(page, "Needs you").click();
+    await expect(page.getByRole("heading", { name: "Needs you", level: 2 })).toBeVisible();
+    return page.getByRole("main");
+  }
+
+  async function openProjects(page: Page): Promise<Locator> {
+    await open(page);
+    const main = page.getByRole("main");
+    await expect(main.getByRole("button", { name: "Add a project" })).toBeVisible();
+    await expect(main.locator(".grant-line").first()).toBeVisible();
+    return main;
+  }
+
+  /** The grant line of the project at `index` of the page (0: pulse-factory, 1: pilot-fourseat). */
+  const lineOfProject = (page: Page, index: number) => page.locator(".grant-line").nth(index);
+
+  /** The shots, one under the other on a dark ground, in one page: a frame of many states (12f does the same). */
+  async function stack(page: Page, name: string, shots: Buffer[]): Promise<void> {
+    const view = await page.context().newPage();
+    try {
+      const gap = 16;
+      const heights = shots.map((s) => s.readUInt32BE(20));
+      const widths = shots.map((s) => s.readUInt32BE(16));
+      await view.setViewportSize({ width: Math.max(...widths) + 2 * gap, height: heights.reduce((a, b) => a + b + gap, gap) });
+      const img = (shot: Buffer) => `<img style="display:block;margin:${gap}px 0 0 ${gap}px" src="data:image/png;base64,${shot.toString("base64")}">`;
+      await view.setContent(`<body style="margin:0;background:#000">${shots.map(img).join("")}</body>`);
+      await view.waitForFunction(() => [...document.images].every((i) => i.complete));
+      await expect(view).toHaveScreenshot(name, { ...CONTRACT.tolerance, animations: "disabled" });
+    } finally {
+      await view.close();
+    }
+  }
+
+  /** Settings with some of the three bound keys changed: the grant line reads them when its block opens. */
+  const settingsWith = (values: Record<string, unknown>) => (): SettingsView => ({
+    ...SETTINGS,
+    settings: SETTINGS.settings.map((s) => (Object.hasOwn(values, s.key) ? ({ ...s, value: values[s.key] } as typeof s) : s)),
+  });
+
+  test("13b-line-rows: the line row of a card above the line and below it, with the grant and with none", async ({ page }) => {
+    // R-21 (pulse-factory, which holds the grant) was told; R-48 (pilot-fourseat, which holds none) offers the grant; R-22 and R-32 are
+    // above the line.
+    const list = listOf(pick(...SCREENS.lineRows), false);
+    showList({ ...list, requests: list.requests.map((r) => (r.id === "R-21" ? { ...r, woken_at: WOKEN_AT } : r)) });
+    const main = await openNeedsYou(page, 2600);
+    await expect(main.locator('[data-request="R-48"]')).toBeVisible();
+    await expect(main.getByText("Only you can settle this. It waits for you.").first()).toBeVisible();
+    await compare(page, "13b-line-rows.png", main.getByRole("button", { name: /^Give pilot-fourseat the grant/ }));
+  });
+
+  test("13c-settled-rows: Done today with a row for each act the Orchestrator settled", async ({ page }) => {
+    showList({ ...settledList() });
+    const main = await openNeedsYou(page, 3000);
+    const done = main.getByRole("list", { name: "Done today" });
+    await expect(done.getByRole("listitem", { name: "Settled R-47" })).toBeVisible();
+    await expect(done.getByText("Re-attached to its seat")).toBeVisible();
+    await compare(page, "13c-settled-rows.png", done, done);
+  });
+
+  test("13d-projects-grant: Projects with the grant line on each block, one block open", async ({ page }) => {
+    showList(REQUEST_LIST);
+    const main = await openProjects(page);
+    await expect(lineOfProject(page, 0).getByText("On since")).toBeVisible();
+    await expect(lineOfProject(page, 1).getByText("Off")).toBeVisible();
+    await lineOfProject(page, 0).getByRole("button", { name: "What it allows" }).click();
+    await expect(lineOfProject(page, 0).getByText(/At most 4 such turns until your next message in that chat/)).toBeVisible();
+    await compare(page, "13d-projects-grant.png", main.getByText("pilot-fourseat", { exact: true }));
+  });
+
+  test("13e-start-card-grant: the toggle on, then the run started with the grant given", async ({ page }) => {
+    await open(page);
+    await sidebar(page).getByRole("button", { name: /Orchestrator session in pulse-factory/ }).click();
+    const card = page.getByTestId("start-card");
+    await expect(card).toBeAttached();
+    const toggle = card.getByRole("checkbox", { name: "Also give the Orchestrator the grant for pulse-factory" });
+    await toggle.scrollIntoViewIfNeeded();
+    await toggle.click();
+    await expect(card.getByText(/At most 4 such turns until your next message in that chat/)).toBeVisible();
+    await settle(page);
+    const before = await card.screenshot();
+    await card.getByTestId("start-workflow").click();
+    await expect(card.getByText("Arming…")).toBeVisible();
+    // The controller's `start_result` item reaches the open stream, as it does a moment after the arm.
+    server.emit({ event: "frame", frame: START_RESULT_FRAME });
+    await expect(card.getByText("Grant given")).toBeVisible();
+    await expect(card.getByTestId("start-outcome").getByText("Started")).toBeVisible();
+    await settle(page);
+    const after = await card.screenshot();
+    await stack(page, "13e-start-card-grant.png", [before, after]);
+  });
+
+  test("13f-settings-orchestrator: the Orchestrator section of Settings", async ({ page }) => {
+    await page.setViewportSize({ width: CONTRACT.viewport.width, height: 2100 });
+    await open(page);
+    await rail(page, "Settings").click();
+    const section = page.getByRole("heading", { name: "The Orchestrator, below the line" }).locator("xpath=ancestor::section[1]");
+    await expect(section.getByText("Acts it may take")).toBeVisible();
+    await compare(page, "13f-settings-orchestrator.png", section, section);
+  });
+
+  test("13g-chat-wake: the controller's wake block, the Orchestrator's reply and the row it settled", async ({ page }) => {
+    await open(page);
+    await sidebar(page).getByRole("button", { name: /Orchestrator session in pulse-factory/ }).click();
+    await expect(page.getByTestId("start-card")).toBeAttached();
+    // The request the turn settles reaches the app first, then the controller's notice and the turn.
+    server.emit({ event: "request_frame", frame: requestFrames.request(WOKEN_CASE.request) });
+    for (const frame of WAKE_FRAMES) server.emit({ event: "frame", frame });
+    const log = page.getByRole("log", { name: "Messages" });
+    await expect(log.getByText("Notice from the controller")).toBeVisible();
+    await expect(log.getByText("Settled R-49: started the seat again")).toBeVisible();
+    await compare(page, "13g-chat-wake.png", log.getByText("Settled R-49: started the seat again"), log);
+  });
+
+  test("13h-grant-states: the states of the grant line: collapsed, the three bounds, refused, not connected, Giving…, macOS", async ({ page }) => {
+    showList(REQUEST_LIST);
+    const shots: Buffer[] = [];
+    const lines = async () => {
+      await settle(page);
+      shots.push(await lineOfProject(page, 0).screenshot(), await lineOfProject(page, 1).screenshot());
+    };
+    const allows = lineOfProject(page, 0).getByRole("button", { name: "What it allows" });
+    const dialogGive = () => page.getByRole("dialog").getByRole("button", { name: "Give the grant" });
+
+    await openProjects(page);
+    await lines();
+
+    // The three forms of the bound: the cap form, the hourly form (the cap is 0) and the form for a wake that is off.
+    for (const [values, text] of [
+      [{}, /At most 4 such turns until your next message in that chat/],
+      [{ "chat.self_turn_cap": 0 }, /The self-turn cap is off \(chat.self_turn_cap is 0\)/],
+      [{ "autopilot.wake": ["off"] }, /autopilot.wake is off/],
+    ] as const) {
+      overlay({ settings_get: settingsWith(values) });
+      await allows.click();
+      await expect(lineOfProject(page, 0).getByText(text)).toBeVisible();
+      await settle(page);
+      shots.push(await lineOfProject(page, 0).locator(".grant-open").screenshot());
+      await allows.click();
+      await expect(lineOfProject(page, 0).locator(".grant-open")).toHaveCount(0);
+    }
+
+    // A refusal, then the server out of reach on the spend: the second press is Try again, which asks a new code.
+    const give = lineOfProject(page, 1).getByRole("button", { name: "Give the grant" });
+    overlay({ grant_clear: () => new Refused("refused", "the code was already used") });
+    await give.click();
+    await dialogGive().click();
+    await expect(lineOfProject(page, 1).getByText(/refused it\./)).toBeVisible();
+    await settle(page);
+    shots.push(await lineOfProject(page, 1).screenshot());
+    overlay({ grant_clear: () => new Refused("unreachable", "cannot reach 100.90.203.21:7443") });
+    await lineOfProject(page, 1).getByRole("button", { name: "Try again" }).click();
+    await expect(lineOfProject(page, 1).getByText(/It may not have arrived/)).toBeVisible();
+    await settle(page);
+    shots.push(await lineOfProject(page, 1).screenshot());
+
+    // A server that runs macOS, and a press that waits for the server.
+    clearOverlay();
+    showList(REQUEST_LIST);
+    overlay({ status: { ...STATUS, os: "macos" } });
+    await page.reload();
+    await expect(lineOfProject(page, 0).getByText("On since")).toBeVisible();
+    await allows.click();
+    await expect(lineOfProject(page, 0).getByText(/This server runs macOS/)).toBeVisible();
+    await settle(page);
+    shots.push(await lineOfProject(page, 0).locator(".grant-open").screenshot());
+    server.hold("grant_clear");
+    await lineOfProject(page, 1).getByRole("button", { name: "Give the grant" }).click();
+    await dialogGive().click();
+    await expect(lineOfProject(page, 1).getByText("Giving…")).toBeVisible();
+    await settle(page);
+    shots.push(await lineOfProject(page, 1).screenshot());
+
+    await stack(page, "13h-grant-states.png", shots);
+  });
+
+  test("13i-give-dialog: the dialog of Give the grant", async ({ page }) => {
+    await openProjects(page);
+    await lineOfProject(page, 1).getByRole("button", { name: "Give the grant" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText(/At most 4 such turns until your next message in that chat/)).toBeVisible();
+    await compare(page, "13i-give-dialog.png", dialog.getByRole("button", { name: "Cancel" }));
   });
 });

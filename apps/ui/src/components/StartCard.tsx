@@ -8,12 +8,22 @@
 // merge sentence as 11c writes it (P5); the limits are three icon tiles, and the seeds, relaunch and loops are
 // the group's title; the item count is at the right of the Work items label row; after the start the card
 // ends in the Started block, with the quiet "Open run view" link, and the note and the two stubs leave.
+//
+// r2.s3.w5 (13e): a card whose project holds no live grant offers the toggle "Also give the Orchestrator the
+// grant for <project>", off by default. With it on, the one press arms the run as before and then, after the
+// admitted arm, gives the grant with the press of `state/grants.tsx` (its own code and command ID). A grant that
+// fails leaves the run started: its state line shows under the card's foot, with Try again for the grant alone.
 import type { ArmMerge, ChatItemBody } from "@pulse-factory/api-client";
-import { Fragment, useState } from "react";
-import { asTransportError, useConnection } from "../state/connection";
-import { Button, Chip, Eyebrow, Icon, NotBuilt, modelName, type IconName } from "../ui";
+import { Fragment, useId, useState } from "react";
+import { asTransportError, useConnection, useServerName } from "../state/connection";
+import { useGrantAct, useGrants } from "../state/grants";
+import { Avatar, Button, Chip, Eyebrow, Icon, NotBuilt, agentLook, modelName, type IconName } from "../ui";
+import "../styles/grant.css";
+import { BoundBox } from "./BoundBox";
 import { timeText } from "./chat-format";
 import { useCommandId } from "./command-id";
+import { clock } from "./format";
+import { GrantPressState, grantedFrom } from "./GrantLine";
 
 type Card = Extract<ChatItemBody, { kind: "start_card" }>;
 type Result = Extract<ChatItemBody, { kind: "start_result" }>;
@@ -93,6 +103,14 @@ export function StartCard(props: {
   // The arm went through: the card now waits for its `start_result` item.
   const [sent, setSent] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // The grant: offered while the server says the project holds none; the choice is the operator's, off by default.
+  const { grants, loaded: grantsLoaded } = useGrants();
+  const acts = useGrantAct();
+  const serverName = useServerName();
+  const [giveGrant, setGiveGrant] = useState(false);
+  const labelId = useId();
+  const project = { id: card.project_id, name: card.project_name };
+  const offered = !readOnly && result === null && !sent && grantsLoaded && grants[card.project_id] === undefined;
   const s = card.summary;
 
   async function start() {
@@ -123,6 +141,8 @@ export function StartCard(props: {
       armId.clear();
       setCode(null);
       setSent(true);
+      // The run is armed: the grant is a second press, with its own code, and its failure never undoes the arm.
+      if (offered && giveGrant) acts.press(project, "grant_clear");
     } catch (e) {
       const err = asTransportError(e);
       if (stage === "confirm") {
@@ -154,6 +174,19 @@ export function StartCard(props: {
   const armed = result !== null && result.result === "armed" ? result : null;
   const device = result?.device ? (result.device === server.device.id ? server.device.name : result.device) : "";
   const at = resultAt === null ? "" : timeText(resultAt);
+  // The grant this card gave (the answer of its press), and the state of a press that has not ended well.
+  const given = acts.done[card.project_id];
+  const grantLine = sent ? acts.lines[card.project_id] : undefined;
+  const grantState =
+    grantLine === undefined ? null : grantLine.phase === "asking" || grantLine.phase === "spending" ? (
+      <p className="start-grant-wait" role="status">
+        Giving the grant…
+      </p>
+    ) : (
+      <div className="start-grant-state">
+        <GrantPressState line={grantLine} serverName={serverName} onRetry={() => acts.retry(card.project_id)} />
+      </div>
+    );
 
   return (
     <article className="entry start-card" aria-label="Start workflow" data-testid="start-card" data-proposal={card.proposal} data-seq={seq}>
@@ -228,6 +261,32 @@ export function StartCard(props: {
         </ul>
       </Section>
 
+      {offered ? (
+        <div className="start-grant" role="group" aria-label="Grant for this run">
+          <button
+            type="button"
+            className="start-grant-toggle"
+            role="checkbox"
+            aria-checked={giveGrant}
+            aria-labelledby={labelId}
+            data-testid="start-grant-toggle"
+            onClick={() => setGiveGrant((on) => !on)}
+          >
+            <span className={`start-grant-box${giveGrant ? " start-grant-box-on" : ""}`} aria-hidden="true">
+              {giveGrant ? <Icon name="check" size={12} /> : null}
+            </span>
+            <span className="start-grant-avatar" aria-hidden="true">
+              <Avatar agent={agentLook("orchestrator")} size={20} />
+            </span>
+            <span id={labelId}>{`Also give the Orchestrator the grant for ${card.project_name}`}</span>
+          </button>
+          <span className="start-grant-text">
+            It may then settle this run’s halts below the line, inside its launch count. Start workflow gives it with the same press.
+          </span>
+          {giveGrant ? <BoundBox projectId={card.project_id} /> : null}
+        </div>
+      ) : null}
+
       {armed ? (
         <div
           className="start-started"
@@ -279,6 +338,17 @@ export function StartCard(props: {
           ) : null}
         </div>
       )}
+      {armed && given !== undefined ? (
+        <div className="start-grant-given" data-testid="start-grant-given">
+          <span className="start-grant-avatar" aria-hidden="true">
+            <Avatar agent={agentLook("orchestrator")} size={20} />
+          </span>
+          <span className="start-grant-given-title">Grant given</span>
+          <span className="start-grant-given-meta">{`${grantedFrom(given.grant.granted_by)} · ${clock(Date.parse(given.grant.granted_at))}`}</span>
+          <span className="start-grant-given-project">{`· ${card.project_name}`}</span>
+        </div>
+      ) : null}
+      {grantState}
     </article>
   );
 }

@@ -1,6 +1,6 @@
 // The d25 test data of the Projects page. Owner: w5 (its `folder_list` answer goes in `verbs`).
-import type { FolderList, ProjectList } from "@pulse-factory/api-client";
-import { folderEntry, project } from "../../../src/test/fake-transport";
+import type { DeviceGrantArgs, FolderList, GrantChanged, ProjectList } from "@pulse-factory/api-client";
+import { clearGrant, folderEntry, project } from "../../../src/test/fake-transport";
 import type { Verbs } from "./verbs";
 
 export const PROJECTS: ProjectList = {
@@ -32,8 +32,29 @@ export const FOLDERS: FolderList = {
   truncated: false,
 };
 
-// The module answers no `project_add` and no `project_remove`: the screenshots show no submit.
+/** The device's holder label, as the controller writes it into `granted_by` (`device D-1 (MacBook)`). */
+const HOLDER = "device D-1 (MacBook)";
+const projectOf = (args: unknown): string => (args as DeviceGrantArgs).project_id;
+
+/** The answer of a grant the page gives (13d, 13e, 13i): generation 1, at the paused clock's time. */
+const given = (args: unknown): GrantChanged => ({
+  schema_version: 1,
+  replayed: false,
+  grant: clearGrant(projectOf(args), { granted_by: HOLDER, granted_at: "2026-11-08T14:47:00.000Z" }),
+});
+
+/** The answer of a grant the page ends (13h). */
+const ended = (args: unknown): GrantChanged => ({
+  schema_version: 1,
+  replayed: false,
+  grant: clearGrant(projectOf(args), { granted_by: "cli", granted_at: "2026-11-08T09:30:00.000Z", live: false, revoked_by: HOLDER, revoked_at: "2026-11-08T14:47:00.000Z" }),
+});
+
+// The module answers no `project_add` and no `project_remove`: the screenshots show no submit. The grant verbs (r2.s3.w5)
+// are the grant line's: the line is on this page.
 export const verbs: Verbs = {
   project_list: () => PROJECTS,
   folder_list: () => FOLDERS,
+  grant_clear: given,
+  grant_revoke: ended,
 };

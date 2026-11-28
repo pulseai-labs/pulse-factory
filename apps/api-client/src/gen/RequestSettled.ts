@@ -5,4 +5,10 @@
  * stage a `redispatch` resumed at, the reason (redacted and bounded), the chat session that
  * settled, and the grant it acted under.
  */
-export type RequestSettled = { act: string, to_stage?: string, reason: string, session: string, project: string, generation: number, agent: string, };
+export type RequestSettled = { act: string, to_stage?: string, reason: string, session: string, project: string, generation: number, agent: string, 
+/**
+ * What the act's effect did, from the stored `settle-result` (`ran`, `attached`, `gone`,
+ * `failed` or `unknown`). Left out for an act with no effect, and while the effect has no
+ * result (`r2.s3.w5`).
+ */
+result?: string, };

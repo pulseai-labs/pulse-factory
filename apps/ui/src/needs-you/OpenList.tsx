@@ -3,6 +3,7 @@
 // leaves the list and one quiet row stays at its end ("Held on this Mac · <question> · Show"). The Open
 // count is the open requests only, so the chat-question cards follow in the list without adding to it.
 import type { ChatSessionRecord, ProjectRecord, RequestSummary } from "@pulse-factory/api-client";
+import { GrantDialog } from "../components/GrantDialog";
 import { agentName } from "../state/chat";
 import { Button } from "../ui";
 import { ChatQuestionCard, RequestCard } from "./cards";
@@ -47,21 +48,35 @@ export function OpenList(props: {
   const { ny, compact, chats } = props;
   const shown = ny.open.filter((r) => !isHeld(ny.held, r.id, r.revision));
   const heldRows = ny.open.filter((r) => isHeld(ny.held, r.id, r.revision) && r.kind === "merge_ack");
+  const giving = ny.giving;
   return (
-    <ul className={`ny-list${compact ? " ny-list-compact" : ""}`} aria-label="Open requests">
-      {shown.map((r) => (
-        <li key={r.id}>
-          <RequestCard request={r} env={ny.envOf(r, compact)} />
-        </li>
-      ))}
-      {chats?.sessions.map((s) => (
-        <li key={s.id}>
-          <ChatQuestionCard session={s} agent={agentName(chats.list, s.agent_id)} projects={chats.projects} compact={compact} />
-        </li>
-      ))}
-      {heldRows.map((r) => (
-        <HeldRow key={r.id} ny={ny} request={r} />
-      ))}
-    </ul>
+    <>
+      <ul className={`ny-list${compact ? " ny-list-compact" : ""}`} aria-label="Open requests">
+        {shown.map((r) => (
+          <li key={r.id}>
+            <RequestCard request={r} env={ny.envOf(r, compact)} />
+          </li>
+        ))}
+        {chats?.sessions.map((s) => (
+          <li key={s.id}>
+            <ChatQuestionCard session={s} agent={agentName(chats.list, s.agent_id)} projects={chats.projects} compact={compact} />
+          </li>
+        ))}
+        {heldRows.map((r) => (
+          <HeldRow key={r.id} ny={ny} request={r} />
+        ))}
+      </ul>
+      {giving !== null ? (
+        <GrantDialog
+          projectId={giving.id}
+          projectName={giving.name}
+          onGive={() => {
+            ny.setGiving(null);
+            ny.grantActs.press(giving, "grant_clear");
+          }}
+          onCancel={() => ny.setGiving(null)}
+        />
+      ) : null}
+    </>
   );
 }
