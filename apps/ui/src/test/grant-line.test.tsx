@@ -326,8 +326,11 @@ describe("the press behind Give the grant and End the grant", () => {
     const a = block("alpha");
     expect(await a.findByText("Not connected to draco-desk. Nothing was sent. You can press again once it’s back.")).toBeTruthy();
     expect(fake.count("grantClear")).toBe(0);
+    // 13h: the line marks its waiting press, which keeps its row out of the page's dim (`shell.css`).
+    expect(document.querySelector('.grant-line[data-press="down"]')).not.toBeNull();
     await user.click(a.getByRole("button", { name: "Retry now" }));
     expect(await a.findByRole("button", { name: "End the grant" })).toBeTruthy();
+    expect(document.querySelector('.grant-line[data-press="down"]')).toBeNull();
     expect(fake.confirmArgs).toHaveLength(2);
     expect(fake.confirmArgs[1]!.command_id).not.toBe(fake.confirmArgs[0]!.command_id);
   });

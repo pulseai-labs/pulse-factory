@@ -77,6 +77,8 @@
 .grant-give { flex: none; display: inline-flex; align-items: center; gap: var(--space-1-5); height: var(--btn-h-sm); padding: 0 var(--space-2-5); border: 1px solid var(--border-default); border-radius: var(--radius-btn); background: var(--bg-elevated); color: var(--text-primary); font: var(--font-ui-label); white-space: nowrap; cursor: pointer; }
 .grant-give:hover:not(:disabled) { background: var(--bg-hover); }
 .grant-give:disabled { opacity: 0.45; cursor: default; }
+/* 13h: End the grant, off while its press waits for the server, keeps its red and greys as a whole. */
+.grant-row .ui-btn-danger:disabled { color: var(--neg); opacity: 0.45; }
 
 /* ---- The settled row of Done today (13c): its own card, a violet edge and the Orchestrator's head ---- */
 .grant-settled { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid color-mix(in srgb, var(--violet-400) 32%, transparent); border-radius: var(--radius-lg); background: linear-gradient(0deg, color-mix(in srgb, var(--violet-400) 5%, transparent), color-mix(in srgb, var(--violet-400) 5%, transparent)), var(--bg-surface); box-sizing: border-box; list-style: none; }

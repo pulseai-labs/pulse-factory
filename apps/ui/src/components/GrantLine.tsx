@@ -126,7 +126,12 @@ export function GrantLine(props: { project: { id: string; name: string } }) {
   };
 
   return (
-    <div className="grant-line" data-grant={grant === undefined ? "off" : "on"}>
+    <div
+      className="grant-line"
+      data-grant={grant === undefined ? "off" : "on"}
+      // 13h: while the press waits for the server, the line keeps its row at full strength (`shell.css`).
+      data-press={line?.phase === "ask_unreachable" || line?.phase === "spend_unreachable" ? "down" : undefined}
+    >
       <div className="grant-row">
         <span className="grant-avatar" title="Orchestrator">
           <Avatar agent={agentLook("orchestrator")} size={20} />
