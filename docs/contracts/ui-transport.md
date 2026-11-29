@@ -722,9 +722,11 @@ optional wire fields (`RequestSettled.result`, `ApiStatus.os`); it adds no Tauri
   "Below the line", the time, Details), with no act button. The `resume` words depend on `result`, which is left
   out while a re-attach is pending.
 - **The chat** draws a `notice` item of code `wake` as the controller's block, and, under the reply of the turn
-  that follows, a row for each request the block lists and this session settled. A `request_opened`,
-  `request_revised` or `request_closed` notice of a request that a wake block of the same chat lists draws no line:
-  the block carries that request. A notice of any other request keeps its line.
+  that follows, a row for each request the block lists and this session settled. A `request_opened` or
+  `request_revised` notice of a request that a wake block of the same chat lists draws no line: the block carries
+  that request. Its `request_closed` notice draws none when this session settled it (the settled row says how it
+  ended), and keeps its line when the operator or another session closed it. A notice of any other request keeps
+  its line.
 - **Settings** has a section "The Orchestrator, below the line" for four keys, and a new sentence for
   `chat.self_turn_cap`.
 
