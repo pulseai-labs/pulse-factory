@@ -226,18 +226,38 @@ describe("the notices of a request a wake block carries (13g)", () => {
   const notice = (seq: number, code: string, request: string, said: string) =>
     itemFrame(seq, { kind: "notice", code, text: `${said} (request ${request}, run r-1, unit w1, stage implement) Read it: pulse-factory show ${request}` });
 
-  it("draws no line for the opened and closed notices of a request the wake block lists", async () => {
+  it("draws no line for the opened and closed notices of a request the wake block lists and this session settled", async () => {
     const text = wakeText([{ request: "R-22", summary: "The seat of unit w1 is gone." }]);
-    await bootChat(seeded({ sessions: [alpha()] }), "S-1", [
+    const fake = seeded({ sessions: [alpha()] });
+    await bootChat(fake, "S-1", [
       notice(1, "request_opened", "R-22", "The seat of unit w1 is gone: its process ended at stage implement (attempt 1)."),
       wake(2, text),
       itemFrame(3, { kind: "assistant_text", text: "I settled R-22 with resume." }),
       notice(4, "request_closed", "R-22", "Request R-22 closed: answered."),
       itemFrame(5, done()),
     ]);
+    await requests(fake, settledBy("R-22", "S-1", {}, "resume"));
     expect(log().getByRole("article", { name: "Notice from the controller" })).toBeTruthy();
     expect(log().queryByRole("article", { name: "Notice" })).toBeNull();
     expect(log().queryByText(/Read it: pulse-factory show R-22/)).toBeNull();
+  });
+
+  it("keeps the closed line of a listed request that the operator or another session closed, and drops its opened line", async () => {
+    const text = wakeText([{ request: "R-22", summary: "The seat of unit w1 is gone." }]);
+    const fake = seeded({ sessions: [alpha()] });
+    await bootChat(fake, "S-1", [
+      notice(1, "request_opened", "R-22", "The seat of unit w1 is gone."),
+      wake(2, text),
+      itemFrame(3, done()),
+      notice(4, "request_closed", "R-22", "Request R-22 closed: answered."),
+    ]);
+    await requests(fake, requestSummary("R-22", { kind: "stall", status: "answered", line: "below" }));
+    const lines = log().getAllByRole("article", { name: "Notice" });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.textContent).toContain("Request R-22 closed: answered.");
+    // Settled by another session: the closed line stays too.
+    await requests(fake, settledBy("R-22", "S-9", {}, "resume"));
+    expect(log().getAllByRole("article", { name: "Notice" })).toHaveLength(1);
   });
 
   it("keeps the line of a notice of a request that no wake block lists", async () => {

@@ -402,16 +402,18 @@ export function noticeRequest(it: ChatItemRecord): string | null {
 }
 
 /**
- * The items the chat draws (13g; gap 7 of the r2.s3 gap walk): a notice of a request that a wake block of this chat lists
- * is left out, opened, revised or closed, since the block already carries that request and the turn's settled row says
- * how it ended. A notice of any other request stays, as its own line.
+ * The items the chat draws (13g; gap 7 of the r2.s3 gap walk). An opened or revised notice of a request that a wake block
+ * of this chat lists is left out: the block carries that request. Its closed notice is left out only when `settledHere`
+ * says this session settled it, since the settled row under the reply then says how it ended; a request the operator or
+ * another session closed keeps its closed line. A notice of any other request stays, as its own line.
  */
-export function drawnItems(items: ChatItemRecord[]): ChatItemRecord[] {
+export function drawnItems(items: ChatItemRecord[], settledHere: (request: string) => boolean): ChatItemRecord[] {
   const carried = new Set(items.flatMap(listedBy));
   if (carried.size === 0) return items;
   return items.filter((it) => {
     const request = noticeRequest(it);
-    return request === null || !carried.has(request);
+    if (request === null || !carried.has(request)) return true;
+    return it.body.kind === "notice" && it.body.code === "request_closed" && !settledHere(request);
   });
 }
 
@@ -448,8 +450,8 @@ export function Messages(props: {
   projectName: string;
 }) {
   const { items: all, delta, running, readOnly, onAnswer, agentId, agentName, working, sessionId, projectName } = props;
-  const items = drawnItems(all);
   const { state: requestsState } = useRequests();
+  const items = drawnItems(all, (id) => requestsState.byId[id]?.settled?.session === sessionId);
   const bySeq = new Map(items.map((i) => [i.seq, i]));
   const answers = new Map<number, ChatItemRecord>();
   for (const it of items) {
