@@ -239,7 +239,22 @@ export const WAKE_TEXT = [
   "[End of notice]",
 ].join("\n");
 
-/** The turn a wake started (13g), after the items S-2 holds: the controller's notice, the Orchestrator's reply and its result. */
+/** A notice item of a request, as `controller/notices.rs` writes it (`notice_line`): the text, the IDs and the command. */
+const requestNotice = (seq: number, code: string, request: string, text: string, unit: string, stage: string, at: string): ChatFrame =>
+  frames.item(
+    item(
+      "S-2",
+      S2_ITEMS.length + seq,
+      { kind: "notice", code, text: `${text} (request ${request}, run r0-s19-1, unit ${unit}, stage ${stage}) Read it: pulse-factory show ${request}` },
+      { created_at: at },
+    ),
+  );
+
+/**
+ * The turn a wake started (13g), after the items S-2 holds: the controller's notice, the Orchestrator's reply and its result.
+ * The notices of R-49 (its opened line before the block, its closed line after the reply) draw nothing, since the block
+ * carries R-49 and S-2 settled it; the notice of R-50, which no block lists, keeps its line (gap 7).
+ */
 export const WAKE_FRAMES: ChatFrame[] = [
   // The turn of the open question ends first: a wake never starts a turn while another runs.
   frames.item(
@@ -258,11 +273,12 @@ export const WAKE_FRAMES: ChatFrame[] = [
       { created_at: "2026-11-08T14:44:30Z" },
     ),
   ),
-  frames.item(item("S-2", S2_ITEMS.length + 2, { kind: "notice", code: "wake", text: WAKE_TEXT }, { created_at: "2026-11-08T14:46:00Z" })),
+  requestNotice(2, "request_opened", "R-49", "Unit w5 stalled at stage build: no output for 25 minutes.", "w5", "build", "2026-11-08T14:45:40Z"),
+  frames.item(item("S-2", S2_ITEMS.length + 3, { kind: "notice", code: "wake", text: WAKE_TEXT }, { created_at: "2026-11-08T14:46:00Z" })),
   frames.item(
     item(
       "S-2",
-      S2_ITEMS.length + 3,
+      S2_ITEMS.length + 4,
       {
         kind: "assistant_text",
         text: "I started W-5’s seat again at build. It had no output for 25 minutes, but its last step was a long test run, so a new launch should go on.",
@@ -270,10 +286,11 @@ export const WAKE_FRAMES: ChatFrame[] = [
       { created_at: "2026-11-08T14:46:20Z" },
     ),
   ),
+  requestNotice(5, "request_closed", "R-49", "Request R-49 closed: answered.", "w5", "build", "2026-11-08T14:46:21Z"),
   frames.item(
     item(
       "S-2",
-      S2_ITEMS.length + 4,
+      S2_ITEMS.length + 6,
       {
         kind: "turn_result",
         cause: "result",
@@ -286,6 +303,7 @@ export const WAKE_FRAMES: ChatFrame[] = [
       { created_at: "2026-11-08T14:46:34Z" },
     ),
   ),
+  requestNotice(7, "request_opened", "R-50", "Unit w6 stopped at stage implement and wrote a stop file.", "w6", "implement", "2026-11-08T14:46:50Z"),
 ];
 
 /** The arm's answer (13e): the run the card starts. The code is test data, as the request codes are. */

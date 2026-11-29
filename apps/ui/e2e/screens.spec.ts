@@ -486,6 +486,9 @@ test.describe("grant", () => {
     const log = page.getByRole("log", { name: "Messages" });
     await expect(log.getByText("Notice from the controller")).toBeVisible();
     await expect(log.getByText("Settled R-49: started the seat again")).toBeVisible();
+    // Gap 7: R-49's opened and closed notices draw no line (the block carries R-49, and S-2 settled it); R-50's keeps its line.
+    await expect(log.getByText(/pulse-factory show R-50/)).toBeVisible();
+    await expect(log.getByText(/pulse-factory show R-49/)).toHaveCount(0);
     await compare(page, "13g-chat-wake.png", log.getByText("Settled R-49: started the seat again"), log);
   });
 
