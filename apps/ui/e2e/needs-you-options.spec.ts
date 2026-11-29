@@ -102,7 +102,7 @@ test("take the stop's option, resume the park with a note, take the red gate's o
   const rail = (name: string) => page.getByRole("navigation").getByRole("button", { name });
   const main = page.getByRole("main");
   const openList = main.getByRole("list", { name: "Open requests" });
-  const answeredList = main.getByRole("list", { name: "Answered today" });
+  const answeredList = main.getByRole("list", { name: "Done today" });
   const answeredRow = (id: string): Locator => answeredList.locator(`li[aria-label="Answered ${id}"]`);
   const dialog = page.getByRole("dialog");
 

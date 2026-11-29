@@ -26,6 +26,9 @@ struct StoreState {
     outbox: Vec<LedgerLine>,
     requests: Vec<RequestRow>,
     claims: Vec<ClaimRow>,
+    /// The projects a test added with [`FakeStore::add_project`]: the ID, and whether it is removed.
+    projects: BTreeMap<String, bool>,
+    clear_grants: Vec<ClearGrantRow>,
 }
 
 /// An in-memory store that keeps the port's promises: one unique command ID per run, content
@@ -63,6 +66,25 @@ impl FakeStore {
 
     pub fn all_claims(&self) -> Vec<ClaimRow> {
         self.state.lock().unwrap().claims.clone()
+    }
+
+    /// Make a live project known to the fake, as the real store knows one. The engine tests carry no
+    /// other controller entity, but the clear grant's rules read the project.
+    pub fn add_project(&self, id: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .projects
+            .insert(id.to_string(), false);
+    }
+
+    /// Mark a project the fake knows as removed.
+    pub fn remove_project(&self, id: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .projects
+            .insert(id.to_string(), true);
     }
 
     pub fn node(&self, run: &str, id: &str) -> Option<NodeRow> {
@@ -111,7 +133,11 @@ impl Store for FakeStore {
         s.admissions.push(row.clone());
         for effect in commit.effects {
             match effect {
-                Effect::PutRun(r) => {
+                Effect::PutRun(mut r) => {
+                    // `PutRun` never writes the launch count, as the real store's does not.
+                    if let Some(held) = s.runs.get(&r.id) {
+                        r.launch_bound = held.launch_bound;
+                    }
                     s.runs.insert(r.id.clone(), r);
                 }
                 Effect::PutNode(n) => {
@@ -202,9 +228,142 @@ impl Store for FakeStore {
                 | Effect::NoticeSupersede { .. }
                 | Effect::NoticeSend { .. }
                 | Effect::NoticeAck { .. } => {}
+                Effect::GrantClear(_) | Effect::RevokeClearGrant { .. }
+                    if commit.run_id != CONTROLLER_SCOPE =>
+                {
+                    *s = snapshot;
+                    return Ok(Committed::Rejected(
+                        "a clear grant and its revoke are written only in an admission under @controller"
+                            .to_string(),
+                    ));
+                }
+                // The same rules as the real store: one live row of a project, generations 1 to n,
+                // a revoke set once, and a precondition that writes nothing.
+                Effect::GrantClear(n) => {
+                    let why = match s.projects.get(&n.project_id) {
+                        None => Some(format!("no project {}", n.project_id)),
+                        Some(true) => Some(format!("project {} is removed", n.project_id)),
+                        Some(false) => {
+                            let mine: Vec<&ClearGrantRow> = s
+                                .clear_grants
+                                .iter()
+                                .filter(|g| g.project_id == n.project_id)
+                                .collect();
+                            let next = mine.iter().map(|g| g.generation).max().unwrap_or(0) + 1;
+                            match mine.iter().find(|g| g.revoked_at.is_none()) {
+                                Some(open) => Some(format!(
+                                    "project {} already holds the clear grant (generation {})",
+                                    n.project_id, open.generation
+                                )),
+                                None if n.generation != next => Some(format!(
+                                    "generation {} of project {} is wrong: {next} is next",
+                                    n.generation, n.project_id
+                                )),
+                                None => None,
+                            }
+                        }
+                    };
+                    if let Some(why) = why {
+                        *s = snapshot;
+                        return Ok(Committed::Rejected(why));
+                    }
+                    s.clear_grants.push(ClearGrantRow {
+                        project_id: n.project_id,
+                        generation: n.generation,
+                        agent_id: n.agent_id,
+                        granted_by: n.granted_by,
+                        granted_at: n.granted_at,
+                        revoked_by: None,
+                        revoked_at: None,
+                        command_id: commit.command_id.clone(),
+                    });
+                }
+                Effect::RevokeClearGrant {
+                    project_id,
+                    generation,
+                    revoked_by,
+                    revoked_at,
+                } => {
+                    let found = s
+                        .clear_grants
+                        .iter_mut()
+                        .find(|g| g.project_id == project_id && g.generation == generation);
+                    match found {
+                        Some(g) if g.revoked_at.is_none() => {
+                            g.revoked_by = Some(revoked_by);
+                            g.revoked_at = Some(revoked_at);
+                        }
+                        other => {
+                            let why = if other.is_some() {
+                                format!(
+                                    "generation {generation} of project {project_id} is revoked already"
+                                )
+                            } else {
+                                format!(
+                                    "project {project_id} holds no clear grant of generation {generation}"
+                                )
+                            };
+                            *s = snapshot;
+                            return Ok(Committed::Rejected(why));
+                        }
+                    }
+                }
+                Effect::RequireLiveGrant {
+                    project_id,
+                    generation,
+                } => {
+                    let live = s
+                        .clear_grants
+                        .iter()
+                        .find(|g| g.project_id == project_id && g.revoked_at.is_none())
+                        .map(|g| g.generation);
+                    let why = match (s.projects.get(&project_id), live) {
+                        (None, _) => Some(format!("no project {project_id}")),
+                        (Some(true), _) => Some(format!("project {project_id} is removed")),
+                        (Some(false), None) => {
+                            Some(format!("project {project_id} holds no live clear grant"))
+                        }
+                        (Some(false), Some(g)) if g != generation => Some(format!(
+                            "the clear grant of project {project_id} is live at generation {g}, not {generation}"
+                        )),
+                        (Some(false), Some(_)) => None,
+                    };
+                    if let Some(why) = why {
+                        *s = snapshot;
+                        return Ok(Committed::Rejected(why));
+                    }
+                }
                 Effect::SetRunProject { run_id, project_id } => {
                     if let Some(run) = s.runs.get_mut(&run_id) {
                         run.project_id = Some(project_id);
+                    }
+                }
+                // The same rules as the real store: the controller's scope only, an unknown run
+                // refused, a set value kept, the same value again a no-op.
+                Effect::SetRunLaunchBound { run_id, bound } => {
+                    let why = if commit.run_id != CONTROLLER_SCOPE {
+                        Some(
+                            "a run's launch count is set only in an admission under @controller"
+                                .to_string(),
+                        )
+                    } else {
+                        match s.runs.get_mut(&run_id) {
+                            None => Some(format!("run {run_id} is unknown")),
+                            Some(run) => match run.launch_bound {
+                                Some(held) if held == bound => None,
+                                Some(held) => {
+                                    Some(format!("run {run_id} keeps its launch count {held}"))
+                                }
+                                None => {
+                                    run.launch_bound = Some(bound);
+                                    None
+                                }
+                            },
+                        }
+                    };
+                    if let Some(why) = why {
+                        *s = snapshot;
+                        return Ok(Committed::Rejected(why));
                     }
                 }
             }
@@ -520,6 +679,10 @@ impl Store for FakeStore {
     fn notice_sends(&self, _position: u64) -> Result<Vec<NoticeSendRow>, StoreError> {
         Ok(Vec::new())
     }
+
+    fn clear_grants(&self) -> Result<Vec<ClearGrantRow>, StoreError> {
+        Ok(self.state.lock().unwrap().clear_grants.clone())
+    }
 }
 
 // ---------------------------------------------------------------- agent
@@ -678,6 +841,9 @@ impl PrScript {
     }
 }
 
+/// The head of a PR and each failed check with the reason this forge cannot run it again.
+pub type FailedScript = (String, Vec<(String, Option<String>)>);
+
 #[derive(Default)]
 pub struct FakeForge {
     pub scripts: Mutex<HashMap<u64, PrScript>>,
@@ -686,6 +852,27 @@ pub struct FakeForge {
     pub status_reads: Mutex<Vec<u64>>,
     /// Every `merge` call: the PR number and the head the caller pinned.
     pub merge_calls: Mutex<Vec<(u64, String)>>,
+    /// The failed checks `failed_checks` answers, by PR number: the head and each check with the
+    /// reason this forge cannot run it again.
+    pub failed: Mutex<HashMap<u64, FailedScript>>,
+    /// Make `failed_checks` fail with this text.
+    pub failed_error: Mutex<Option<String>>,
+    /// Make `rerun_failed_checks` fail with this text.
+    pub rerun_error: Mutex<Option<String>>,
+    /// The checks a re-run leaves not run, with the reason.
+    pub rerun_not_ran: Mutex<Vec<(String, String)>>,
+    /// After the next `failed_checks` read, the PR's head becomes this SHA: a push after the read.
+    pub head_after_failed_read: Mutex<Option<String>>,
+    /// Every `failed_checks` call, by PR number.
+    pub failed_reads: Mutex<Vec<u64>>,
+    /// Every `rerun_failed_checks` call: the PR number and the head the caller pinned.
+    pub rerun_calls: Mutex<Vec<(u64, String)>>,
+    /// The tree of a commit, by SHA.
+    pub trees: Mutex<HashMap<String, BTreeMap<String, String>>>,
+    /// The tip of a branch, by name.
+    pub tips: Mutex<HashMap<String, String>>,
+    /// Make `tree` fail for these SHAs.
+    pub tree_errors: Mutex<HashSet<String>>,
 }
 
 impl FakeForge {
@@ -699,6 +886,42 @@ impl FakeForge {
 
     pub fn merged(&self) -> Vec<u64> {
         self.merges.lock().unwrap().clone()
+    }
+
+    /// Script the failed checks of a PR: its head, and each failed check with the reason this forge
+    /// cannot run it again (`None` for a check it can run again).
+    pub fn script_failed(&self, number: u64, head: &str, checks: &[(&str, Option<&str>)]) {
+        self.failed.lock().unwrap().insert(
+            number,
+            (
+                head.to_string(),
+                checks
+                    .iter()
+                    .map(|(n, b)| (n.to_string(), b.map(str::to_string)))
+                    .collect(),
+            ),
+        );
+    }
+
+    pub fn reruns(&self) -> Vec<(u64, String)> {
+        self.rerun_calls.lock().unwrap().clone()
+    }
+
+    pub fn script_tree(&self, sha: &str, files: &[(&str, &str)]) {
+        self.trees.lock().unwrap().insert(
+            sha.to_string(),
+            files
+                .iter()
+                .map(|(p, b)| (p.to_string(), b.to_string()))
+                .collect(),
+        );
+    }
+
+    pub fn script_tip(&self, branch: &str, sha: &str) {
+        self.tips
+            .lock()
+            .unwrap()
+            .insert(branch.to_string(), sha.to_string());
     }
 
     fn get(&self, pr: &PrRef) -> Result<PrScript, ForgeError> {
@@ -774,6 +997,101 @@ impl ForgePort for FakeForge {
                 ForgeOutcome::NotLanded
             },
         })
+    }
+    fn failed_checks(&self, pr: &PrRef) -> Result<FailedChecks, ForgeError> {
+        self.failed_reads.lock().unwrap().push(pr.number);
+        if let Some(why) = self.failed_error.lock().unwrap().clone() {
+            return Err(ForgeError(why));
+        }
+        let (head, checks) = self
+            .failed
+            .lock()
+            .unwrap()
+            .get(&pr.number)
+            .cloned()
+            .ok_or_else(|| ForgeError(format!("no failed checks scripted for PR {}", pr.number)))?;
+        // A push after the read: the PR's head changes, and this read still shows the old one.
+        if let Some(moved) = self.head_after_failed_read.lock().unwrap().take()
+            && let Some(script) = self.scripts.lock().unwrap().get_mut(&pr.number)
+        {
+            script.sha = moved;
+        }
+        Ok(FailedChecks {
+            head_sha: head,
+            failed: checks
+                .into_iter()
+                .map(|(name, blocked)| FailedCheck { name, blocked })
+                .collect(),
+        })
+    }
+    fn rerun_failed_checks(
+        &self,
+        pr: &PrRef,
+        expected_sha: &str,
+    ) -> Result<RerunEffect, ForgeError> {
+        self.rerun_calls
+            .lock()
+            .unwrap()
+            .push((pr.number, expected_sha.to_string()));
+        if let Some(why) = self.rerun_error.lock().unwrap().clone() {
+            return Err(ForgeError(why));
+        }
+        let mut scripts = self.scripts.lock().unwrap();
+        let script = scripts
+            .get_mut(&pr.number)
+            .ok_or_else(|| ForgeError(format!("no PR {}", pr.number)))?;
+        if script.sha != expected_sha {
+            return Ok(RerunEffect {
+                repo: pr.repo.clone(),
+                number: pr.number,
+                sha: script.sha.clone(),
+                ran: Vec::new(),
+                not_ran: Vec::new(),
+                head_moved: Some(script.sha.clone()),
+            });
+        }
+        let not_ran = self.rerun_not_ran.lock().unwrap().clone();
+        let names: Vec<String> = self
+            .failed
+            .lock()
+            .unwrap()
+            .get(&pr.number)
+            .map(|(_, c)| c.iter().map(|(n, _)| n.clone()).collect())
+            .unwrap_or_default();
+        let ran: Vec<String> = names
+            .into_iter()
+            .filter(|n| !not_ran.iter().any(|(m, _)| m == n))
+            .collect();
+        if !ran.is_empty() {
+            script.checks = Checks::Pending;
+        }
+        Ok(RerunEffect {
+            repo: pr.repo.clone(),
+            number: pr.number,
+            sha: expected_sha.to_string(),
+            ran,
+            not_ran,
+            head_moved: None,
+        })
+    }
+    fn tree(&self, _repo: &str, sha: &str) -> Result<BTreeMap<String, String>, ForgeError> {
+        if self.tree_errors.lock().unwrap().contains(sha) {
+            return Err(ForgeError(format!("tree {sha} cannot be read")));
+        }
+        self.trees
+            .lock()
+            .unwrap()
+            .get(sha)
+            .cloned()
+            .ok_or_else(|| ForgeError(format!("no tree scripted for {sha}")))
+    }
+    fn branch_tip(&self, _repo: &str, branch: &str) -> Result<String, ForgeError> {
+        self.tips
+            .lock()
+            .unwrap()
+            .get(branch)
+            .cloned()
+            .ok_or_else(|| ForgeError(format!("no tip scripted for {branch}")))
     }
 }
 

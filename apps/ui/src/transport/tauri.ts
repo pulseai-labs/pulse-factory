@@ -13,8 +13,10 @@ import type {
   DeviceAnswerArgs,
   DeviceArmArgs,
   DeviceClearArgs,
+  DeviceGrantArgs,
   FolderList,
   FolderListArgs,
+  GrantChanged,
   NoticeAckArgs,
   NoticeAcked,
   ProjectAddArgs,
@@ -181,6 +183,8 @@ export function createTauriTransport(invokeImpl?: InvokeLike, channelFactory?: C
     projectRemove: (args: ProjectRemoveArgs) => verb<ProjectChanged>("project_remove", args),
     arm: (args: DeviceArmArgs) => verb<ArmActed>("arm", args),
     noticeAck: (args: NoticeAckArgs) => verb<NoticeAcked>("notice_ack", args),
+    grantClear: (args: DeviceGrantArgs) => verb<GrantChanged>("grant_clear", args),
+    grantRevoke: (args: DeviceGrantArgs) => verb<GrantChanged>("grant_revoke", args),
     openStream,
     forget: async () => {
       await command<null>("forget", undefined);

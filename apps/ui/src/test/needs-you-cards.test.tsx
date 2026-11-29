@@ -24,7 +24,7 @@ const rail = () => within(screen.getByRole("navigation"));
 const main = () => within(screen.getByRole("main"));
 const card = (id: string) => within(screen.getByRole("article", { name: `Request ${id}` }));
 const openList = () => within(main().getByRole("list", { name: "Open requests" }));
-const answeredList = () => within(main().getByRole("list", { name: "Answered today" }));
+const answeredList = () => within(main().getByRole("list", { name: "Done today" }));
 
 /** The code the fake issues as its n-th: `pfc1-` and 32 hex digits. */
 const codeN = (n: number) => `pfc1-${n.toString(16).padStart(32, "0")}`;

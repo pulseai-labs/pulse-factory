@@ -1,6 +1,6 @@
 //! The command line (ADR-0004): `arm`, `status`, `halt`, `requests`, `show`, `claim`, `answer`,
-//! `clear`, `ack`, `project`, `session`, `settings`, `chat-runtime`, `device`, `api`, `store`, `hook`
-//! and `controller`.
+//! `clear`, `ack`, `project`, `session`, `settings`, `chat-runtime`, `grant`, `device`, `api`, `store`,
+//! `hook` and `controller`.
 //!
 //! No verb waits or watches. Exit codes: 0 ok, 1 a refusal or an error, 2 `arm` with neither
 //! `--dry-run` nor `--yes` (or a command line that clap refuses).
@@ -44,6 +44,9 @@ pub enum Verb {
     Clear(ClearArgs),
     /// Ack a merge request: the spine PR merges with the head SHA the request names.
     Ack(AckArgs),
+    /// Settle a request below the line under the project's clear grant. Only a session of the
+    /// project's Orchestrator calls it.
+    Settle(SettleArgs),
     /// Add, list and remove the projects on this host. A project is an ID, a name and one root.
     Project(ProjectArgs),
     /// Chat with a project's Orchestrator: start, send, answer, set, interrupt, end, list, read.
@@ -52,6 +55,8 @@ pub enum Verb {
     Settings(SettingsArgs),
     /// Install the managed Claude Code copy that the chat runs.
     ChatRuntime(ChatRuntimeArgs),
+    /// Give, end and read a project's clear grant. Only you give or end it.
+    Grant(GrantArgs),
     /// Pair, list and revoke the devices that call the network API. A device acts as you.
     Device(DeviceArgs),
     /// Show whether the network API is off, waiting for its address or listening.
@@ -236,6 +241,28 @@ pub struct ClearArgs {
     /// The file that holds the claim token. The default is `<state dir>/claim-token`.
     #[arg(long, value_name = "FILE")]
     pub claim_token_file: Option<PathBuf>,
+    /// Print JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct SettleArgs {
+    /// The request, such as `R-3`.
+    pub id: String,
+    /// The revision you read with `show`. Another revision is refused.
+    #[arg(long, value_name = "N")]
+    pub rev: u32,
+    /// The act: `clear`, `resume` or `redispatch` on this server. The request's cause says which
+    /// acts it admits.
+    #[arg(long, value_name = "ACT")]
+    pub act: String,
+    /// The stage a `redispatch` resumes at. No other act takes it.
+    #[arg(long, value_name = "STAGE")]
+    pub to: Option<String>,
+    /// Why: one line of 1 to 300 characters. It is stored and shown, with secrets redacted.
+    #[arg(long, value_name = "TEXT")]
+    pub reason: String,
     /// Print JSON.
     #[arg(long)]
     pub json: bool,
@@ -581,6 +608,60 @@ pub struct ChatRuntimeInstallArgs {
 }
 
 #[derive(Args, Debug, Clone)]
+pub struct GrantArgs {
+    #[command(subcommand)]
+    pub verb: GrantVerb,
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum GrantVerb {
+    /// Give a project's Orchestrator the clear grant. It acts on nothing that is above the line.
+    Clear(GrantClearArgs),
+    /// End a project's clear grant. A new grant takes the next generation.
+    Revoke(GrantRevokeArgs),
+    /// List the grants: every row, by project, and which one is live.
+    List(GrantListArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct GrantClearArgs {
+    /// The project, such as `P-1`.
+    #[arg(long, value_name = "P-n")]
+    pub project: String,
+    /// The command ID. A retry sends the same one, and the command is admitted once. The default
+    /// is a random one for each call.
+    #[arg(long, value_name = "ID")]
+    pub command_id: Option<String>,
+    /// Print JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct GrantRevokeArgs {
+    /// The project, such as `P-1`.
+    #[arg(long, value_name = "P-n")]
+    pub project: String,
+    /// The command ID. A retry sends the same one, and the command is admitted once. The default
+    /// is a random one for each call.
+    #[arg(long, value_name = "ID")]
+    pub command_id: Option<String>,
+    /// Print JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct GrantListArgs {
+    /// Only this project's rows.
+    #[arg(long, value_name = "P-n")]
+    pub project: Option<String>,
+    /// Print JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug, Clone)]
 pub struct DeviceArgs {
     #[command(subcommand)]
     pub verb: DeviceVerb,
@@ -710,6 +791,7 @@ pub fn run(args: Vec<OsString>) -> i32 {
         Verb::Answer(a) => crate::controller::client::answer(&a),
         Verb::Clear(a) => crate::controller::client::clear(&a),
         Verb::Ack(a) => crate::controller::client::ack(&a),
+        Verb::Settle(a) => crate::controller::client::settle(&a),
         Verb::Project(a) => match a.verb {
             ProjectVerb::Add(a) => crate::controller::client::project_add(&a),
             ProjectVerb::List(a) => crate::controller::client::project_list(&a),
@@ -733,6 +815,11 @@ pub fn run(args: Vec<OsString>) -> i32 {
         },
         Verb::ChatRuntime(a) => match a.verb {
             ChatRuntimeVerb::Install(a) => crate::controller::client::chat_runtime_install(&a),
+        },
+        Verb::Grant(a) => match a.verb {
+            GrantVerb::Clear(a) => crate::controller::client::grant_clear(&a),
+            GrantVerb::Revoke(a) => crate::controller::client::grant_revoke(&a),
+            GrantVerb::List(a) => crate::controller::client::grant_list(&a),
         },
         Verb::Device(a) => match a.verb {
             DeviceVerb::Pair(a) => crate::controller::client::device_pair(&a),

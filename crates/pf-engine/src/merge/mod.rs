@@ -12,6 +12,12 @@
 //! Declared order: units rank by the order their group first appeared, then by `order`, then by
 //! ID. A unit that is not merged yet holds back every later unit.
 
+mod guarded;
+
+pub use guarded::{
+    LISTED_MAX, Listed, Resolution, glob_match, resolution_changes, stored_resolution, verdict,
+};
+
 use crate::admission::{Command, CommandBody, Decision, EngineError, RunView};
 use crate::claim::{VERB_ACK, check_claim};
 use crate::engine::Engine;
@@ -56,10 +62,10 @@ pub fn head_check(pr_sha: &str, last_push: Option<&PushRecord>) -> Result<(), St
 
 /// The repo, the base branch and the head branch that the track's merge definition declares,
 /// rendered for one unit. An empty text declares nothing, and nothing is checked against it.
-struct Declared {
-    repo: String,
-    base: String,
-    head_branch: String,
+pub(crate) struct Declared {
+    pub(crate) repo: String,
+    pub(crate) base: String,
+    pub(crate) head_branch: String,
 }
 
 /// The reason a PR value differs from the declared one. It names both.
@@ -323,7 +329,16 @@ impl Engine {
                     unit,
                 })
             }
-            Next::Ready(unit) => self.merge_unit(&view, &unit),
+            Next::Ready(unit) => {
+                // A settle that has not stored its effect's result holds its unit: no merge before it.
+                if let Some(pending) = crate::claim::pending_settle(&view, &unit) {
+                    return Ok(MergeStep::Waiting {
+                        why: format!("settle {} waits for its effect's result", pending.name()),
+                        unit,
+                    });
+                }
+                self.merge_unit(&view, &unit)
+            }
         }
     }
 
@@ -736,7 +751,7 @@ impl Engine {
     }
 
     /// Render the repo and the base of the track's merge definition for one unit.
-    fn declared(
+    pub(crate) fn declared(
         &self,
         unit_id: &str,
         detail: &UnitDetail,

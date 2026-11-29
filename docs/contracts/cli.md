@@ -2,13 +2,14 @@
 
 `pulse-factory` is one binary (ADR-0001, ADR-0004). The CLI verbs talk to the controller over one
 Unix socket. No verb waits or watches: a verb sends one request, prints one answer and exits. A run
-has nineteen verbs: `arm`, `status`, `halt`, `hook` and `controller` (`r0.s1`), `requests`, `show`,
+has twenty verbs: `arm`, `status`, `halt`, `hook` and `controller` (`r0.s1`), `requests`, `show`,
 `claim`, `answer`, `clear` and `ack` (`r0.s2`), `project` (`r1.s2`), which has the three forms
 `add`, `list` and `remove`, `device` and `api` (`r1.s2`), which manage the network API, and
 `session` and `chat-runtime` (`r1.s3`), which chat with a project's Orchestrator and install the
 runtime it needs, `settings` (`r1.s4`), which reads and sets how a chat behaves, per server,
-project or agent, `propose` (`r1.s4`), which posts a start card into the calling chat, and `store`
-(`r2.s2`), which lists the store's backups, restores one and checks an upgrade, with no controller.
+project or agent, `propose` (`r1.s4`), which posts a start card into the calling chat, `grant` (`r2.s3`), which gives,
+ends and reads a project's clear grant, and `store` (`r2.s2`), which lists the store's backups,
+restores one and checks an upgrade, with no controller.
 `api.md` is the API's own contract. `requests.md` holds the records and the rules.
 
 ## Common rules
@@ -18,7 +19,7 @@ project or agent, `propose` (`r1.s4`), which posts a start card into the calling
   ledgers (ADR-0003). A client never writes there.
 - **The controller ledger and the `@controller` scope.** `<state dir>/controller.ledger` is the
   ledger of the controller's own commands (`project`, the device commands, which are the redeem of a
-  pairing code and `device revoke`, and the chat commands `chat_session_start`, `chat_session_end`,
+  pairing code and `device revoke`, the grant commands `grant_clear` and `grant_revoke`, and the chat commands `chat_session_start`, `chat_session_end`,
   `chat_item_redact`, `chat_send`, `chat_answer`, `chat_interrupt` and `chat_session_set`, the settings
   commands `setting_set` and `setting_unset` (`r1.s4`), with the kind
   backfill `project_kind` that runs at controller start). A `chat_send` line holds the byte count of
@@ -33,11 +34,12 @@ project or agent, `propose` (`r1.s4`), which posts a start card into the calling
   When the file cannot be recovered at start or a line cannot be appended, the controller's
   commands stop until it restarts with a good file: a `project` command, and the redeem of a
   pairing code, are refused with the reason (the redeem leaves the live code unused). `device
-  revoke` is the one exception: it still commits to the store, so the device is refused at once,
-  and its line waits in the outbox for the next start to append. The reads still work.
+  revoke` and `grant revoke` are the two exceptions: each still commits to the store, so the device
+  is refused at once and the grant ends at once, and its line waits in the outbox for the next
+  start to append. `grant clear` is refused there like every other command. The reads still work.
 - **`halt` and the projects.** `halt` applies to runs and to live chat processes. A `project` command
   launches nothing and changes no run, so a halt neither stops it nor needs it. The same holds for
-  `device` commands and for the commands `project_kind`, `chat_session_start`, `chat_session_end`
+  `device` commands, the `grant` commands and the commands `project_kind`, `chat_session_start`, `chat_session_end`
   and `chat_item_redact`. The commands `setting_set` and `setting_unset` launch nothing and change
   no run either, so `halt` neither stops them nor needs them, and they still commit after a halt.
   `halt` stops every live chat process (see `halt` and `session`). `halt` is
@@ -91,15 +93,16 @@ project or agent, `propose` (`r1.s4`), which posts a start card into the calling
   `--yes`, and a command line that clap refuses. 3 is `store check-upgrade` when the upgrade must not
   start.
 - **A seat cannot spend.** `arm`, `propose`, `halt`, `claim`, `answer`, `clear`, `ack`, `project add`,
-  `project remove`, `device pair`, `device revoke`, every `store` verb and the state-changing `session` verbs (`start`,
+  `project remove`, `device pair`, `device revoke`, `grant clear`, `grant revoke`, every `store` verb and the state-changing `session` verbs (`start`,
   `send`, `answer`, `interrupt`, `set`, `end` and `redact`) refuse when `PF_SEAT_TOKEN` is in the
   environment (a seat launch is an irreversible spend, ADR-0005, and a seat has no need to change
   the list of projects, to let a device in or to start a chat).
-  `project list`, `device list`, `api status`, `session list`, `session items` and `settings get` are
+  `project list`, `device list`, `grant list`, `api status`, `session list`, `session items` and `settings get` are
   reads and stay open. `settings set` and `settings unset` are the named exception: the CLI does not
   refuse them under `PF_SEAT_TOKEN`. They always reach the controller, whose caller check refuses the
   seat and audits the refusal (see `settings`). The controller checks the caller of `arm`, `propose`, `claim`,
-  `answer`, `clear`, `ack`, `device pair`, `device revoke`, the state-changing `session` verbs and
+  `answer`, `clear`, `ack`, `device pair`, `device revoke`, `grant clear`, `grant revoke`, the
+  state-changing `session` verbs and
   `settings set` and `settings unset` again: a caller that is, or descends from, a seat or a chat
   process, or that holds `PULSE_FACTORY_CHAT` in its environment, is refused (see `claim`, `session`
   and `settings`).
@@ -154,9 +157,10 @@ pulse-factory arm <spine> --workflow <name-or-path> --ledger <file> [--param k=v
   turn, not a launch, so it does not change the most launches (`workflow-file.md`, "`no_signal`").
   The most launches is `2 x (seed max x seed-track launches + items x item-track launches)`, summed
   over every seed and track. The launches of one unit of a track are its stages, each counted once
-  except a stage with `entered_by: outcome`, which counts 0, plus the `max` of every `outcomes`
-  entry of the track: each time an entry fires, it launches its `to` stage once. The 2 is the one
-  relaunch after a stall. The number is what the plan shows. It is not a limit the run enforces.
+  except a stage with `entered_by: outcome` or `entered_by: conflict`, which counts 0, plus the `max` of every `outcomes`
+  entry of the track: each time an entry fires, it launches its `to` stage once. A resolution of a
+  merge conflict takes its launch from the run's general room: the count reserves none for it. The 2
+  is the one relaunch after a stall. The number is what the plan shows. It is not a limit the run enforces.
 - **Flags.** `--dry-run` prints the summary, exits 0 and records nothing. It needs no controller;
   with none it skips the checks on earlier runs and says so. With neither flag, `arm` prints the
   summary, says `re-run with --yes to start` and exits 2. `--yes` sends the plan to the controller,
@@ -276,6 +280,17 @@ show no notifications until their next `shown`. The text output prints one line 
 notice and one for each blocked device, after the lines it printed before. With the controller's
 commands stopped, `warnings` holds a text that says no notice is written.
 
+The JSON gains `wake`, for the run's project, or `null` for a run with no project (`r2.s3.w4`):
+`{"project", "grant", "mode", "wakes_per_hour", "self_turn_cap", "since_operator", "last_hour", "held"}`.
+`grant` says whether the project's clear grant is live, and `mode` is `below` or `off` (`autopilot.wake`).
+`since_operator` and `last_hour` are the two counts of the wake for the project's live Orchestrator
+session, read from the store (`requests.md`, "The wake"), and `held` is the last reason that held a
+wake back, or `null`. The controller keeps it in memory, so a restart forgets it until the next check.
+The text form prints one line after the lines it printed before: `wake: below; 1 of 3 since the
+operator's last message; 1 of 6 in the last hour` (for a cap of 0 the first count reads `1 since the
+operator's last message (cap off)`), `wake: off` or `wake: no clear grant`, and `held: <reason>` when
+a wake is held.
+
 A failed store read is an error, never an empty list. `status` reads the run, its nodes, sessions,
 admissions and requests, and when one read fails the controller answers `cannot read run <id> from the
 store: <cause>`, and the CLI exits 1 with that text and prints no unit list. A run whose units the
@@ -314,8 +329,16 @@ answered and withdrawn requests, each marked with its status. With nothing open 
 `no open requests`. The JSON holds `schema_version`, `open` (the count of open requests) and
 `requests` (the objects, with `id`, `revision`, `kind`, `status`, `run`, `unit`, `stage`, `blocks`,
 `opened_at`, `answered_at`, `reason` and `verbs`, plus `pr`, `base` and `head_sha` on a
-`merge_ack`, and `cause` and `summary` for a request that holds a decision block), and `claim` (the current claim as `generation`, `holder`, `device` (the device ID, or
-null), `revoked` and `claimed_at`; null when none). The new fields join the old ones: none is
+`merge_ack`, `cause` and `summary` for a request that holds a decision block, and `line` for every
+request: `below` or `above`, the side of the line it is on (`requests.md`, "The line"), computed at
+the read for an open request and for a closed one, except that a settled request reads the line that
+its settle recorded), `settled` for a request that the Orchestrator settled (`act`, `to_stage`,
+`reason`, `session`, `project`, `generation` and `agent`; the key is absent for every other request;
+`requests.md`, "Settle"), `claim` (the current claim as `generation`,
+`holder`, `device` (the device ID, or null), `revoked` and `claimed_at`; null when none) and
+`grants` (the live clear grants, as `grant list` shows a row, so a reader knows which projects the
+Orchestrator may settle for; the key is absent when no grant is live, and a removed project's grant
+is never in it). The new fields join the old ones: none is
 removed and `schema_version` stays 1. The API serves the same JSON (`api.md`). It needs no claim.
 
 ## `show`
@@ -351,7 +374,27 @@ carried `by` reads `seat` for a `stop_file` request and `controller` for every o
 <stage>`, `resumes the unit`, `resumes the unit at stage <stage>` or `acks the merge`. One `option` line
 prints for each option, in the block's order, so a reader sees every word an option sends and can tell a
 workflow's option from the controller's. A request with no block prints none of these lines. `show
---json` does not change.
+--json` does not change, except that it holds `line` (see below).
+
+Every request prints one more line, the class of its cause (`requests.md`, "The line"):
+
+```
+line: below|above
+```
+
+A request with a block prints it directly after the `summary:` line. A request with no block prints
+it after the last line it printed before. No other line of `show` changes, and `show --json` holds
+`line` beside `cause` and `summary`.
+
+A request that the Orchestrator settled prints one more line, directly after the `line:` line, with
+every control character of a value replaced (`requests.md`, "Settle"):
+
+```
+settled: by the Orchestrator (session <S-n>, grant <P-n>#<g>): act=<act>[ --to <stage>] reason=<text>
+```
+
+`show --json` holds the same facts as the `settled` object. For a settled request, `line` is the
+class recorded at the settle.
 
 An answered request whose answer took an option prints two more lines after the answer lines that it
 printed before (`requests.md`, "Acting on an option"):
@@ -480,6 +523,39 @@ today's ack. Another effect is refused and names the right verb. The controller,
   (`ack`), `pr`, `base`, `head_sha`, `merged` (true when the merge landed), `outcome` (`landed`, or
   the cause of the park), `after_merge_failure` (the cause, or null) and `option` (the ID, or null).
 
+## `settle`
+
+```
+pulse-factory settle <R-n> --rev <k> --act <act> [--to <stage>] --reason <text> [--json]
+```
+
+The project's Orchestrator settles a request that is below the line, under the project's clear
+grant (`requests.md`, "Settle"). `<act>` is one of `clear`, `resume`, `rerun_check`, `redispatch`,
+`resolve_conflict` and `close_stale`, and each cause admits only its own acts. `--rev` is the
+revision the caller read. `--to` belongs to `redispatch` only, and `redispatch` needs it. The reason
+is 1 to 300 characters on one line. The verb takes no claim and reads no claim token. It is never on
+the device allowlist (`api.md`). The client refuses when `PF_SEAT_TOKEN` is set, as `claim` does.
+
+The controller admits a settle only from a process below a live chat session of the agent
+`orchestrator`, in the project that owns the request's run, under a live grant of that project, for
+an act in `authority.clear_acts`, on Linux. Every other caller is refused. A halted run refuses every
+settle. A settle grants no new budget: the run's armed launch count bounds it.
+
+An act with an effect runs its effect before the verb answers. `rerun_check` asks the forge to run the
+PR's failed checks again, and `resume` on `host_unreachable` attaches to the recorded host again. The
+verb commits the settle first, runs the effect, and the engine stores what it did as the command
+`settle-result:<R-n>:<revision>`. The answer does not change. The result is in the run's ledger
+(`settle-result <R-n>@<k>: …`), and a failed effect is the unit's next request (`requests.md`, "An act
+with an effect"). `resolve_conflict` has no result: its effect is the launch of the conflict stage.
+
+- **Text.** `settled <R-n>@<k>: act=<act>[ --to <stage>] by grant <P-n>#<g> session <S-n>`, and
+  `(replayed)` after it for a replay.
+- **JSON.** `SettleAnswer`: `{"schema_version": 1, "request_id", "revision", "replayed",
+  "settled": {"act", "to_stage"?, "reason", "session", "project", "generation", "agent"}}`.
+- **Refusals** (exit 1, the reason on stderr; a `subject_moved` refusal names the word too): the
+  texts of `requests.md`, "Settle". Every refusal after the OS check is audited in
+  `controller.ledger`.
+
 ## `project`
 
 ```
@@ -563,8 +639,10 @@ command ID and one line of the controller ledger (see Common rules).
   live worktree rows removed in the same command.
 - **`--end-sessions`** (`r1.s5.w5`) ends the project's live chat sessions first, in session order, each
   through the code of `session end` with the command ID `<command-id>:end:<S-n>`, then removes the
-  project. `project remove --end-sessions` is refused for a caller that is, or descends from, a seat or
-  a live chat process (ADR-0015, Q2 rule 2). The text form then prints `sessions ended: S-2, S-3` when some ended. A command ID too long for
+  project. `project remove`, with or without `--end-sessions`, and `project add` are refused for a caller
+  that is, or descends from, a seat or a live chat process, and for a caller that holds the chat marker
+  or `PF_SEAT_TOKEN` (ADR-0015, Q2 rule 2; the refusal reads `project_add refused: …` or
+  `project_remove refused: …`, and nothing is written). The operator's CLI is admitted. The text form then prints `sessions ended: S-2, S-3` when some ended. A command ID too long for
   its derived IDs is refused before any end.
 - **The run refusal** (`r1.s5.w5`), for `remove` with or without `--end-sessions`: a project with an active
   run is not removed, and no session is ended (`project P-1 has an active run <run>; remove it after the
@@ -709,7 +787,7 @@ stream (`api.md`).
 - **The lifetime.** One live process for each chat. A process is *not idle* while a turn runs, a
   background task runs or a request is pending. A process that is none of these for 30 minutes is
   released: it is stopped, a `notice` item says so, and `chat stop reason=idle` is written. Nothing
-  reopens a released process except the operator's next `send`: no timer, tick or notice does. The
+  reopens a released process except the operator's next `send` and, in a project's Orchestrator chat, a wake (`docs/contracts/requests.md`, "The wake"): no timer or tick does. The
   cap is `PF_CHAT_MAX_LIVE` (default 4). An open that would pass it is refused, no process is
   released early to make room, and the refusal names every live chat and why it holds its process:
   `the chat process cap (4) is reached: S-3 waits for an answer since <t>; S-5 holds background task
@@ -777,11 +855,11 @@ settings" in the common rules).
   project, then the server default, then the binary's own value. A project value is the operator's
   choice for that project and every agent in it, so it sits above an agent value. A context with no
   project skips the two project scopes, and one with no agent skips the two agent scopes.
-- **The keys.** Exactly twelve in this release. Any other key is refused: `unknown setting <key>; the
+- **The keys.** Exactly sixteen in this release. Any other key is refused: `unknown setting <key>; the
   settings are chat.deny_commands, chat.self_turn_cap, chat.propose_per_min, session.replay_bytes,
   session.exit_hold_minutes, session.attach_wait_ms, session.hook_wait_seconds, notify.app.on,
   notify.orchestrator.on, notify.app.max_words, notify.orchestrator.max_words,
-  notify.resend_seconds`. The confirm code, the
+  notify.resend_seconds, authority.clear_acts, authority.rerun_checks_per_head, autopilot.wake, autopilot.wakes_per_hour`. The confirm code, the
   caller checks and the claim are authority floors, not settings, and never become keys.
 
   | Key | Value | Built-in | Merge | A change applies |
@@ -798,6 +876,34 @@ settings" in the common rules).
   | `notify.app.max_words` | a JSON integer, 5 to 200 | `30` | `override` | at the next notice |
   | `notify.orchestrator.max_words` | a JSON integer, 10 to 500 | `100` | `override` | at the next notice |
   | `notify.resend_seconds` | a JSON integer, 10 to 3600 | `60` | `override` | at the next re-send |
+  | `authority.clear_acts` | a JSON list of act names from `clear`, `resume`, `rerun_check`, `redispatch`, `resolve_conflict`, `close_stale` | all six | `intersect` | at the next `settle` |
+  | `authority.rerun_checks_per_head` | a JSON integer, 0 to 5 | `1` | `override` | at the next `settle` |
+  | `autopilot.wake` | a JSON list of one word, `["off"]` or `["below"]` | `["below"]` | `override` | at the next wake |
+  | `autopilot.wakes_per_hour` | a JSON integer, 0 to 60; `0` is off | `6` | `override` | at the next wake |
+
+  `authority.clear_acts` narrows the acts that the Orchestrator may take under a project's clear grant
+  (`requests.md`, "Settle"). It is set at a project, an agent, or a project and agent, and a write at
+  the server scope is refused (`authority.clear_acts is set at a project, an agent, or a project and
+  agent`). An unknown act name is refused, and the refusal names the six. An empty list is allowed
+  and admits no act. `settle` reads the resolved list fresh at each act. Its `applies` reads
+  `next_turn` on the wire, and for this key it means the next `settle`.
+
+  `authority.rerun_checks_per_head` is the most times `settle` may run a PR's failed checks again for
+  one head SHA (`requests.md`, "Settle"). It is set at the server, a project, an agent, or a project
+  and agent, and `0` turns `rerun_check` off. `settle` reads the resolved value fresh at each
+  `rerun_check`. Its `applies` reads `next_turn` on the wire, and for this key it means the next
+  `settle`.
+
+  The two `autopilot.*` keys rule the wake (`r2.s3.w4`, ADR-0016's amendment of 2026-11-24;
+  `requests.md`, "The wake"). `autopilot.wake` is a JSON list of exactly one word: `["below"]` wakes the
+  project's Orchestrator when a request opens below the line under a live clear grant, and `["off"]`
+  never wakes it. Any other list, an empty list, a second word and a bare JSON string are refused with
+  the rule `autopilot.wake is a list of one word, ["off"] or ["below"], not <value>`. There is no `all`.
+  `autopilot.wakes_per_hour` caps the wakes of a project in an hour, counted from the store; `0` is off.
+  Both merge by `override`, are written at all four scopes, and are read for the project and the agent
+  `orchestrator`, fresh at each check; a value that cannot be read gives no wake. For these keys `applies`
+  reads `next_turn` on the wire, and it means the next wake. Each has the resume flag `current`. The
+  wake also holds to `chat.self_turn_cap`, counted from the store as well.
 
   The five `notify.*` keys rule the channels of the request notices (`r2.s11.w3`, ADR-0016's amendment
   of 2026-11-21; `requests.md`, "Notices"). `notify.app.on` and `notify.orchestrator.on` turn a
@@ -843,9 +949,11 @@ settings" in the common rules).
   `git push --delete`, `git push * --delete`, `git push -d`, `git push * -d`, `git branch -D`,
   `git branch * -D`, `gh pr merge`, `gh -R * pr merge`, `gh --repo * pr merge` and
   `gh --repo=* pr merge`. The list is a speed bump, not a boundary (`chat-adapter.md`).
-- **The merge mode.** Each key declares how the rows of its scope chain combine. Every key is
-  `override` now: the first row on the chain wins whole, and every other stored row on the chain is
-  masked. `union` (for lists) and `min` (for numbers) are reserved for later keys, and need no
+- **The merge mode.** Each key declares how the rows of its scope chain combine. Every key but one is
+  `override`: the first row on the chain wins whole, and every other stored row on the chain is
+  masked. `authority.clear_acts` is `intersect`: the value is the built-in list cut by every stored
+  value on the chain, in the built-in order. `from` names the most specific stored row, or
+  `built_in`, `layers` lists every stored row, and `masked` is empty, because no row hides another. `union` (for lists) and `min` (for numbers) are reserved for later keys, and need no
   migration, because the store keeps every scope's row as it is. A stored value that this binary
   cannot read (a hand edit) is skipped with one stderr line, and the next scope decides. A stored key
   that this binary does not know is ignored. There is no cache: a change applies at the next read.
@@ -856,7 +964,7 @@ settings" in the common rules).
   ["npm publish"]`. The JSON is `SettingsView`: `{"schema_version": 1, "project_id", "agent_id",
   "settings": [SettingRecord…]}`. A `SettingRecord` is `{key, value, from, built_in, merge, applies,
   layers, masked}`: `from` is `{kind, project_id, agent_id}` with `kind` one of `server`, `project`,
-  `agent`, `project_agent` or `built_in`; `merge` is `override`; `applies` is `next_turn` or
+  `agent`, `project_agent` or `built_in`; `merge` is `override` or `intersect`; `applies` is `next_turn` or
   `next_launch`; `layers` is every stored row on the chain, most specific first (`scope`, `value`,
   `set_by`, `set_at`); `masked` is the layers the resolved value hides. `get` is a read and is open to
   every caller, a chat included.
@@ -895,7 +1003,7 @@ settings" in the common rules).
   (a marker is audited even when the caller left its chat by a double fork, and the raw value is never
   written to a ledger or to a refusal text); with no marker, the walk of the ancestors gives
   `chat:<S-n>`, `seat:<pid>` or `unknown`. The bucket is the key the arguments name
-  (one of the twelve keys, such as `chat.self_turn_cap`, or `other` for an unknown key
+  (one of the sixteen keys, such as `chat.self_turn_cap`, or `other` for an unknown key
   or arguments that do not parse). A refused write is answered at once. For each caller and bucket, one window of a
   minute holds the audit:
   - the window's first refusal commits one refused admission under a command ID that the controller
@@ -908,8 +1016,8 @@ settings" in the common rules).
     reason="<the last refusal's text>" command=caller-refused-<hex>`, where `refused` counts the
     refusals after the first.
 
-  So a caller gets at most two refused admissions and two lines for each bucket in a minute, twenty-six
-  across the thirteen buckets, whatever it sends. A crash or a restart loses the count of an open
+  So a caller gets at most two refused admissions and two lines for each bucket in a minute, thirty-four
+  across the seventeen buckets, whatever it sends. A crash or a restart loses the count of an open
   window. A stopped ledger, or a random source that cannot be read, still refuses the caller and
   prints one stderr line for each window, in place of the ledger line.
 - **What the check guarantees, and what it does not.** It refuses a caller that is honest about where
@@ -938,6 +1046,59 @@ Success prints `the chat runtime Claude Code <version> is installed at <path>`. 
 `{"schema_version": 1, "installed": false, "error": "<cause and URL>"}` on stdout. A controller with a registry set checks the copy at its start on a background thread
 and runs the same fetch when it is missing or altered; until a good copy is in place, a chat open is
 refused with the adapter's text, which names this verb.
+
+## `grant`
+
+```
+pulse-factory grant clear --project <P-n> [--command-id <id>] [--json]
+pulse-factory grant revoke --project <P-n> [--command-id <id>] [--json]
+pulse-factory grant list [--project <P-n>] [--json]
+```
+
+A project's **clear grant** says the project's Orchestrator may settle the requests that are below
+the line (`requests.md`, "The line" and "The clear grant"). Only the operator gives or ends it. The
+verbs run on the host over the socket. They launch nothing and change no run, so `halt` does not
+apply to them, and `halt` revokes no grant. `settle` acts under a grant (see `settle`). A grant given
+wakes the project's Orchestrator for the requests that wait below the line (`requests.md`, "The wake").
+
+- **`clear`** gives the grant. It writes the project's next generation (from 1) for the agent
+  `orchestrator`, given by `cli`. The text form is one line: `clear grant given: <P-n> orchestrator
+  generation <g>`. The JSON is `{"schema_version": 1, "replayed": <bool>, "grant": {...}}`.
+- **`revoke`** ends the project's open grant. The text form is one line: `clear grant ended: <P-n>
+  generation <g>`. The JSON is the same shape as `clear`'s. The open row of a removed project can be
+  ended too, so the operator can always end what the store holds. A revoke commits when the
+  controller's commands are stopped: its line waits in the outbox for the next start.
+- **`list`** shows every row, by project and then newest generation first, and marks the live one.
+  `--project` narrows to one project, and an unknown project gives an empty list. A line is `<P-n>
+  generation <g>  granted by <who> at <time>  live`, or `revoked by <who> at <time>` in place of
+  `live` for an ended row, or `not live (project removed)` for an open row of a removed project.
+  With none it prints `no clear grants`. It needs no claim and is open to every caller, a chat and
+  a seat included. The JSON is `{"schema_version": 1, "grants": [{"project_id", "agent_id",
+  "generation", "granted_by", "granted_at", "revoked_by", "revoked_at", "live"}]}`, where the two
+  revoke fields are absent for an open row. A removed project's row is never `live`.
+- **`--command-id`** follows the rules of `project`: the default is random, a retry sends the same
+  ID, and the same ID with the same arguments returns the first record with `replayed` true and
+  writes no line. The same ID with other arguments exits 1. The admission's unit is
+  `<P-n>:<generation>`, so a replay names the same row.
+- **Refusals** (exit 1, nothing on stdout, the reason on stderr): `clear` for a project the store
+  does not hold, for a removed project, and for a project whose grant is live (`project <P-n>
+  already holds the clear grant (generation <g>)`); `revoke` for a project the store does not hold
+  and for a project with no open row (`project <P-n> holds no clear grant`). `clear` and `revoke`
+  with `PF_SEAT_TOKEN` set, and a caller that the controller finds to be, or to descend from, a
+  seat or a chat process, or to hold `PULSE_FACTORY_CHAT`. With no peer to check, both are refused
+  (`grant_clear refused: the controller cannot tell which process called`). Neither reads a claim
+  token or moves a claim. A new grant is refused while the controller's commands are stopped.
+  Under the `systemd` launcher, `clear` and `revoke` also refuse a caller that runs in the cgroup of
+  a live chat host unit, though it has no chat ancestor and an empty environment (`grant_clear
+  refused: the caller runs in the cgroup of chat host unit <unit>, so it runs under a chat`). A
+  read of the caller's cgroup that fails refuses. The operator's CLI runs in no chat host unit and
+  is admitted. Under the `detached` launcher the same caller is admitted: that is a stated residue.
+- **Ledger lines**, in `controller.ledger`: `grant_clear <P-n> agent=orchestrator generation=<g>
+  by=cli command=<id>` and `grant_revoke <P-n> generation=<g> by=cli command=<id>`. A refused
+  command writes its refusal line as the other controller commands do. No line holds a token.
+- **`grant_clear` and `grant_revoke` are on the device allowlist with a confirm code**; `grant_list` is not (`api.md`,
+  "The device verbs"). A paired device that gives or ends the grant runs the command kinds of `grant clear` and
+  `grant revoke`, and its ledger lines read `by=<D-n>` in place of `by=cli`.
 
 ## `device`
 

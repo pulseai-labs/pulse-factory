@@ -19,6 +19,9 @@
 
 mod decision;
 mod detail;
+mod grant;
+mod line;
+mod settle;
 mod sha256;
 
 pub use decision::{
@@ -32,6 +35,14 @@ pub use detail::{
     STOP_OPTION_MAX_CHARS, STOP_OPTIONS_MAX, STOP_OPTIONS_MIN, STOP_TEXT_MAX_BYTES, gaps_detail,
     gaps_of, park_options_detail, stop_detail,
 };
+pub use grant::{live_grant, open_grant};
+pub use line::{Line, LineRecord, MergeInputs, line_of};
+pub use settle::{
+    Act, EffectKind, PendingSettle, RESULT_DETAIL_MAX, SettleAsk, SettleError, SettleFacts,
+    SettleOutcome, SettlePause, VERB_SETTLE, acts_of, command_id as settle_command_id, effect_of,
+    pending_settle, result_command_id, stored_result,
+};
+pub(crate) use settle::{decide_settle, decide_settle_result};
 pub use sha256::sha256_hex;
 
 use serde_json::{Value, json};
@@ -482,7 +493,8 @@ pub(crate) fn withdraw_all(view: &RunView, reason: &str, now: &str) -> Vec<Effec
 /// uses new command IDs. A unit that parked after its PR was recorded keeps its PR. On a halted
 /// run the unit carries the reason "run halted", and the driver launches and merges nothing.
 /// `reset_visits` empties the unit's outcome counters: a `clear` is the operator's grant of a new
-/// budget, so every counter starts again.
+/// budget, so every counter starts again. `answer_generation` is the claim generation that answered:
+/// `None` for a settle, which acts under the clear grant and holds no claim.
 #[allow(clippy::too_many_arguments)]
 fn resume_effects(
     view: &RunView,
@@ -490,7 +502,7 @@ fn resume_effects(
     unit: &NodeRow,
     request: &RequestRow,
     to_stage: Option<&str>,
-    generation: u64,
+    answer_generation: Option<u64>,
     reset_visits: bool,
     answer: impl FnOnce(&str) -> Value,
     now: &str,
@@ -539,7 +551,7 @@ fn resume_effects(
     closed.status = RequestStatus::Answered;
     closed.answered_at = Some(now.to_string());
     closed.answer = Some(answer(&resolved).to_string());
-    closed.answer_generation = Some(generation);
+    closed.answer_generation = answer_generation;
     Ok((
         vec![Effect::PutNode(resumed), Effect::PutRequest(closed)],
         resolved,
@@ -600,7 +612,7 @@ pub(crate) fn decide_answer(
                         unit,
                         request,
                         resolved.to_stage.as_deref(),
-                        generation,
+                        Some(generation),
                         false,
                         |_| stored.clone(),
                         now,
@@ -896,7 +908,7 @@ pub(crate) fn decide_clear(
         unit,
         request,
         stage.as_deref(),
-        generation,
+        Some(generation),
         true,
         |resolved| {
             let mut stored = json!({ "verb": VERB_CLEAR, "to_stage": resolved });
@@ -1043,7 +1055,7 @@ pub(crate) fn decide_ack(
         unit,
         request,
         None,
-        generation,
+        Some(generation),
         false,
         |_| {
             let mut stored = json!({ "verb": VERB_ACK, "head_sha": head_sha });

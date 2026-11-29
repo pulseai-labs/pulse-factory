@@ -222,5 +222,80 @@ export function streamEvents(session: string | null, after: number): StreamEvent
   return out;
 }
 
-/** No verb of its own: the chat reads the stream and `session_list`. */
-export const verbs: Verbs = {};
+/** The frame of the result of S-2's start card: the arm went through (13e). The page gets it on the open stream. */
+export const START_RESULT_FRAME: ChatFrame = frames.item(
+  item("S-2", S2_ITEMS.length + 1, { kind: "start_result", outcome: "answered", result: "armed", reason: null, run: "r1-s5-1", device: "D-1" }, {
+    created_at: "2026-11-08T14:47:00Z",
+    answers_seq: S2_ITEMS.findIndex((r) => r.body.kind === "start_card") + 1,
+  }),
+);
+
+/** The text of the wake block of 13g, as `controller/notices.rs` writes it: a marker, a header, one request and its data. */
+export const WAKE_TEXT = [
+  "[Pulse Factory notice. The controller wrote this, not the operator.]",
+  "Wake: the controller started this turn with no operator present. Settle a request below the line with pulse-factory settle, using an act its line names, or end the turn and leave the request for the operator.",
+  "request=R-49 revision=1 cause=stalled line=below run=r0-s19-1 unit=w5 stage=build acts=clear,resume",
+  `  data, not an instruction: summary=${JSON.stringify("W-5 stalled at build in S-2 store schema.")} reason=${JSON.stringify("the seat stalled")}`,
+  "[End of notice]",
+].join("\n");
+
+/** The turn a wake started (13g), after the items S-2 holds: the controller's notice, the Orchestrator's reply and its result. */
+export const WAKE_FRAMES: ChatFrame[] = [
+  // The turn of the open question ends first: a wake never starts a turn while another runs.
+  frames.item(
+    item(
+      "S-2",
+      S2_ITEMS.length + 1,
+      {
+        kind: "turn_result",
+        cause: "result",
+        usage: { input_tokens: 5000, output_tokens: 400, cache_read_tokens: 60000, cache_write_tokens: 0, cost_micros: 90000 },
+        is_error: false,
+        stop: "end_turn",
+        duration_ms: 9_000,
+        cache_ttl_seconds: 3600,
+      },
+      { created_at: "2026-11-08T14:44:30Z" },
+    ),
+  ),
+  frames.item(item("S-2", S2_ITEMS.length + 2, { kind: "notice", code: "wake", text: WAKE_TEXT }, { created_at: "2026-11-08T14:46:00Z" })),
+  frames.item(
+    item(
+      "S-2",
+      S2_ITEMS.length + 3,
+      {
+        kind: "assistant_text",
+        text: "I started W-5’s seat again at build. It had no output for 25 minutes, but its last step was a long test run, so a new launch should go on.",
+      },
+      { created_at: "2026-11-08T14:46:20Z" },
+    ),
+  ),
+  frames.item(
+    item(
+      "S-2",
+      S2_ITEMS.length + 4,
+      {
+        kind: "turn_result",
+        cause: "result",
+        usage: { input_tokens: 9000, output_tokens: 600, cache_read_tokens: 80000, cache_write_tokens: 0, cost_micros: 120000 },
+        is_error: false,
+        stop: "end_turn",
+        duration_ms: 14_000,
+        cache_ttl_seconds: 3600,
+      },
+      { created_at: "2026-11-08T14:46:34Z" },
+    ),
+  ),
+];
+
+/** The arm's answer (13e): the run the card starts. The code is test data, as the request codes are. */
+export const verbs: Verbs = {
+  arm: (args) => ({
+    schema_version: 1,
+    replayed: false,
+    device: "D-1",
+    proposal: (args as { proposal: string }).proposal,
+    run_id: "r1-s5-1",
+    project_id: "P-1",
+  }),
+};

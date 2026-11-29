@@ -256,7 +256,7 @@ describe("the five states", () => {
     const fake = seeded();
     const user = await open(fake);
     await user.click(optionButton("R-1", "s2"));
-    const answered = within(await screen.findByRole("list", { name: "Answered today" }));
+    const answered = within(await screen.findByRole("list", { name: "Done today" }));
     expect(await answered.findByText("Pressed Use Postgres")).toBeTruthy();
     expect(screen.queryByRole("article", { name: "Request R-1" })).toBeNull();
     expect(answered.getByText("MacBook · " + new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }))).toBeTruthy();
@@ -267,7 +267,7 @@ describe("the five states", () => {
     const user = await open(fake);
     await user.type(card("R-4").getByLabelText("Note for the next seat"), "restarted it");
     await user.click(optionButton("R-4", "c1"));
-    const answered = within(await screen.findByRole("list", { name: "Answered today" }));
+    const answered = within(await screen.findByRole("list", { name: "Done today" }));
     expect(await answered.findByText("Resumed u4 at fix · note: restarted it")).toBeTruthy();
     await user.click(optionButton("R-3", "c1"));
     expect(await answered.findByText("Resumed u3 at build")).toBeTruthy();

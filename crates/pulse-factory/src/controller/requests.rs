@@ -12,7 +12,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use pf_api::types::{ClaimRecord, Decision, RequestDetail, RequestList, RequestSummary};
-use pf_engine::claim::{AnswerAct, check_claim_in, claim_of_hash, holder_device, sha256_hex};
+use pf_engine::admission::RunView;
+use pf_engine::claim::{AnswerAct, Line, check_claim_in, claim_of_hash, holder_device, sha256_hex};
 use pf_engine::merge::blocked_by;
 use pf_engine::port::agent::SessionRef;
 use pf_engine::port::store::{ClaimRow, DeviceRow, RequestKind, RequestRow, RequestStatus, Store};
@@ -26,7 +27,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 /// The most parents the caller check follows. A chain that is longer, or that does not reach the
 /// first process, refuses.
-const MAX_ANCESTORS: usize = 64;
+pub(super) const MAX_ANCESTORS: usize = 64;
 
 /// The number of random bytes in a claim token.
 const TOKEN_BYTES: usize = 32;
@@ -55,7 +56,7 @@ fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
 
 /// The parent of a process, from `<proc>/<pid>/stat`. The name field can hold spaces and
 /// parentheses, so the line is cut after its last `)`.
-fn parent_of(proc_root: &Path, pid: u32) -> Result<u32, String> {
+pub(super) fn parent_of(proc_root: &Path, pid: u32) -> Result<u32, String> {
     let path = proc_root.join(pid.to_string()).join("stat");
     let line = std::fs::read_to_string(&path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -71,7 +72,7 @@ fn parent_of(proc_root: &Path, pid: u32) -> Result<u32, String> {
 }
 
 /// Does the environment text of a process (`NAME=value` entries split by NUL) hold the seat token?
-fn environment_has_seat_token(environ: &[u8]) -> bool {
+pub(super) fn environment_has_seat_token(environ: &[u8]) -> bool {
     environ
         .split(|b| *b == 0)
         .any(|entry| entry.starts_with(b"PF_SEAT_TOKEN="))
@@ -113,7 +114,7 @@ pub(super) fn chat_marker_key(value: &str) -> String {
 impl Controller {
     /// The processes of the seats the controller launched and still tracks: the sessions with an
     /// open row, whose adapter says which process they run.
-    fn tracked_seat_pids(&self) -> HashSet<u32> {
+    pub(super) fn tracked_seat_pids(&self) -> HashSet<u32> {
         let mut pids = HashSet::new();
         for handle in self.handles() {
             let Ok(sessions) = self.store.sessions(&handle.info.run_id) else {
@@ -582,23 +583,60 @@ impl Controller {
 
     // ------------------------------------------------------------------ requests and show
 
-    /// What a request holds back: the unit, and each later unit the merge order holds back.
-    fn blocks(&self, handle: &RunHandle, request: &RequestRow) -> Vec<String> {
+    /// What a request holds back: the unit, and each later unit the merge order holds back. `view`
+    /// is the run's view, or `None` when it could not be read.
+    fn blocks(
+        &self,
+        handle: &RunHandle,
+        view: Option<&RunView>,
+        request: &RequestRow,
+    ) -> Vec<String> {
         let Some(unit) = &request.unit_id else {
             return Vec::new();
         };
         if request.status != RequestStatus::Open {
             return Vec::new();
         }
-        match handle.engine.view() {
-            Ok(view) => blocked_by(&view, handle.engine.workflow(), unit),
-            Err(_) => vec![unit.clone()],
+        match view {
+            Some(view) => blocked_by(view, handle.engine.workflow(), unit),
+            None => vec![unit.clone()],
         }
+    }
+
+    /// The request's line class, `below` or `above`, as the run's engine computes it now (ADR-0006,
+    /// amended). The engine reads the track's merge from the run's own pinned copy of the workflow,
+    /// and the controller gives it the run's forge repo and default branch. A run whose view could
+    /// not be read gives `above`: the class fails closed.
+    fn line_of_request(
+        &self,
+        handle: &RunHandle,
+        view: Option<&RunView>,
+        request: &RequestRow,
+    ) -> &'static str {
+        let Some(view) = view else {
+            return Line::Above.as_str();
+        };
+        let forge = (&handle.info.forge_repo[..], &handle.info.default_branch[..]);
+        handle
+            .engine
+            .request_line(view, request, Some(forge))
+            .as_str()
     }
 
     /// The row of `requests` and of the stream: the fields of the CLI's JSON, the verbs that answer the
     /// request, and for a `merge_ack` its PR, base and head SHA.
     pub(super) fn request_summary_of(&self, handle: &RunHandle, r: &RequestRow) -> RequestSummary {
+        let view = handle.engine.view().ok();
+        self.summary_in(handle, view.as_ref(), r)
+    }
+
+    /// [`Controller::request_summary_of`] over a view that the caller already read.
+    fn summary_in(
+        &self,
+        handle: &RunHandle,
+        view: Option<&RunView>,
+        r: &RequestRow,
+    ) -> RequestSummary {
         let body = |key: &str| -> Option<String> {
             (r.kind == RequestKind::MergeAck)
                 .then(|| serde_json::from_str::<Value>(&r.body).ok())
@@ -606,6 +644,27 @@ impl Controller {
                 .and_then(|b| b.get(key).and_then(Value::as_str).map(str::to_string))
         };
         let decision = decision_of(&r.body);
+        // A settled request reads the class that its settle recorded, and says who settled it. Every
+        // other request reads the class as the engine computes it now.
+        let stored = r
+            .answer
+            .as_deref()
+            .filter(|_| r.status == RequestStatus::Answered);
+        let mut settled = stored.and_then(super::settle::settled_of);
+        // What the act's effect did, from the stored `settle-result`: left out for an act with no
+        // effect and while the effect has no result (`r2.s3.w5`, call 8).
+        if let (Some(s), Some(view)) = (settled.as_mut(), view) {
+            s.result = pf_engine::claim::stored_result(view, &r.id, r.revision)
+                .map(|o| o.as_str().to_string());
+        }
+        let line = stored
+            .and_then(super::settle::recorded_line)
+            .unwrap_or_else(|| self.line_of_request(handle, view, r).to_string());
+        // The time the Orchestrator's woken turn ended for this request (`r2.s3.w4`): one point
+        // lookup, and only for an open request below the line. A failed read leaves it out.
+        let woken_at = (r.status == RequestStatus::Open && line == "below")
+            .then(|| self.woken_at(&r.id).ok().flatten())
+            .flatten();
         RequestSummary {
             id: r.id.clone(),
             revision: r.revision,
@@ -614,7 +673,7 @@ impl Controller {
             run: r.run_id.clone(),
             unit: r.unit_id.clone(),
             stage: r.stage.clone(),
-            blocks: self.blocks(handle, r),
+            blocks: self.blocks(handle, view, r),
             opened_at: r.opened_at.clone(),
             answered_at: r.answered_at.clone(),
             reason: r.reason.clone(),
@@ -624,6 +683,9 @@ impl Controller {
             head_sha: body("head_sha"),
             cause: decision.as_ref().map(|d| d.cause.clone()),
             summary: decision.map(|d| d.summary),
+            line: Some(line),
+            settled,
+            woken_at,
         }
     }
 
@@ -669,11 +731,16 @@ impl Controller {
                 .store
                 .requests(&handle.info.run_id)
                 .map_err(|e| e.to_string())?;
+            // One read of the run's view serves every request of the run.
+            let view = handle.engine.view().ok();
             for r in rows
                 .iter()
                 .filter(|r| all || r.status == RequestStatus::Open)
             {
-                found.push((request_number(&r.id), self.request_summary_of(handle, r)));
+                found.push((
+                    request_number(&r.id),
+                    self.summary_in(handle, view.as_ref(), r),
+                ));
             }
         }
         // Newest last.
@@ -691,11 +758,17 @@ impl Controller {
             Ok(c) => c,
             Err(why) => return err(why),
         };
+        // The live clear grants, so a reader knows which projects the Orchestrator may settle for.
+        let grants = match self.live_grant_records() {
+            Ok(g) => g,
+            Err(why) => return err(why),
+        };
         let list = RequestList {
             schema_version: SCHEMA_VERSION,
             open: requests.iter().filter(|r| r.status == "open").count() as u64,
             requests,
             claim,
+            grants,
         };
         Response::ok(serde_json::to_value(list).unwrap_or(Value::Null))
     }

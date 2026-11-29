@@ -3,9 +3,11 @@
 // one "Worked for" disclosure that folds its tool calls, its replies as Markdown, and its cards. Every item
 // stays one `article` with its label and its `seq` in `data-seq`. Replies are set as React elements
 // (`markdown.tsx`), never as HTML. The answer items (and a start card's result) render inside their cards.
-import type { ChatItemBody, ChatItemRecord, QuestionRecord, ToolTextRecord } from "@pulse-factory/api-client";
+import type { ChatItemBody, ChatItemRecord, QuestionRecord, RequestSummary, ToolTextRecord } from "@pulse-factory/api-client";
 import { useState } from "react";
+import { lowerWords, actWords } from "../needs-you/actWords";
 import { Column } from "../shell/Column";
+import { useRequests } from "../state/requests";
 import { Avatar, Chip, Icon, agentLook } from "../ui";
 import { durationText, timeText } from "./chat-format";
 import { ApprovalCard, QuestionCard, type AnswerFn } from "./Cards";
@@ -13,6 +15,8 @@ import { Markdown } from "./markdown";
 import { StartCard } from "./StartCard";
 import { ToolText } from "./ToolText";
 import { dayKey, dayLabel, firstOf, groupTurns, type Block } from "./turns";
+import { parseWake, wakeRequests, wakeSentence } from "./wake-block";
+import "../styles/grant.css";
 
 type Body<K extends ChatItemBody["kind"]> = Extract<ChatItemBody, { kind: K }>;
 
@@ -97,6 +101,55 @@ function NoticeLine(props: { item: ChatItemRecord; body: Body<"notice"> }) {
   );
 }
 
+/**
+ * The controller's wake block (13g): the notice item a halt below the line made when it started a turn of this
+ * chat. It is the controller's text, not the operator's: the violet dashed box says so. One sentence for each
+ * request line that parses, and any other line as its own text. Every text is a text node.
+ */
+function WakeBlock(props: { item: ChatItemRecord; body: Body<"notice">; projectName: string }) {
+  const { item, body, projectName } = props;
+  return (
+    <article className="entry entry-wake wake-block" aria-label="Notice from the controller" data-seq={item.seq}>
+      <div className="wake-head">
+        <span className="wake-icon">
+          <Icon name="zap" size={14} />
+        </span>
+        <span className="wake-title">Notice from the controller</span>
+        <Chip mono>wake</Chip>
+        <span className="wake-spacer" />
+        <span className="wake-time">{`${timeText(item.created_at)} · not sent by you`}</span>
+      </div>
+      {parseWake(body.text).map((entry, i) => (
+        <span key={i} className="wake-line" data-testid="wake-line">
+          {entry.kind === "request" ? wakeSentence(entry.summary, entry.request, projectName) : entry.text}
+        </span>
+      ))}
+    </article>
+  );
+}
+
+/** A request this session settled in the turn a wake started (13g): the act in plain words and the side it was on. */
+function ChatSettledRow(props: { request: RequestSummary }) {
+  const { request } = props;
+  const settled = request.settled;
+  if (settled === undefined) return null;
+  const act = actWords(settled, request.cause);
+  const above = request.line === "above";
+  return (
+    <li className="wake-settled" aria-label={`Settled ${request.id}`}>
+      <span className="wake-settled-icon">
+        <Icon name={act.icon} size={14} />
+      </span>
+      <span>{`Settled ${request.id}: ${lowerWords(act)}`}</span>
+      <span className="wake-spacer" />
+      <span className={`grant-pill ${above ? "grant-pill-amber" : "grant-pill-violet"}`}>
+        <span className="grant-pill-dot" aria-hidden="true" />
+        {above ? "Above the line" : "Below the line"}
+      </span>
+    </li>
+  );
+}
+
 interface Shared {
   items: ChatItemRecord[];
   bySeq: Map<number, ChatItemRecord>;
@@ -104,11 +157,13 @@ interface Shared {
   running: Record<string, string>;
   readOnly: boolean;
   onAnswer: AnswerFn;
+  /** The project's name, for the sentences of a wake block. */
+  projectName: string;
 }
 
 /** One item that is not a tool call or a turn result, as its article or card. */
 function ItemView(props: { item: ChatItemRecord } & Shared) {
-  const { item, bySeq, answers, readOnly, onAnswer } = props;
+  const { item, bySeq, answers, readOnly, onAnswer, projectName } = props;
   const body = item.body;
   switch (body.kind) {
     case "operator_message":
@@ -186,7 +241,7 @@ function ItemView(props: { item: ChatItemRecord } & Shared) {
         </Entry>
       );
     case "notice":
-      return <NoticeLine item={item} body={body} />;
+      return body.code === "wake" ? <WakeBlock item={item} body={body} projectName={projectName} /> : <NoticeLine item={item} body={body} />;
     case "redacted":
       return (
         <Entry label="Redacted item" kind="notice" seq={item.seq}>
@@ -270,8 +325,10 @@ function Turn(props: {
   delta: string;
   agentId: string;
   agentName: string;
+  /** The requests this session settled that the wake before this turn listed. */
+  settled: RequestSummary[];
 } & Shared) {
-  const { block, lone, delta, agentId, agentName, ...shared } = props;
+  const { block, lone, delta, agentId, agentName, settled, ...shared } = props;
   const { result } = block;
   const resultBody = result?.body.kind === "turn_result" ? result.body : null;
   const calls = block.items.filter((i) => i.body.kind === "tool_call");
@@ -304,6 +361,13 @@ function Turn(props: {
           <p className="entry-text">{delta}</p>
         </article>
       )}
+      {settled.length === 0 ? null : (
+        <ul className="wake-settled-list" aria-label="Settled by this turn">
+          {settled.map((r) => (
+            <ChatSettledRow key={r.id} request={r} />
+          ))}
+        </ul>
+      )}
       {result && resultBody ? (
         hasWork ? (
           end ? (
@@ -325,6 +389,27 @@ function Turn(props: {
   );
 }
 
+/** The requests a `wake` item lists, in its order; none for any other item. */
+function listedBy(it: ChatItemRecord): string[] {
+  return it.body.kind === "notice" && it.body.code === "wake" ? wakeRequests(parseWake(it.body.text)) : [];
+}
+
+/**
+ * The requests that this session settled and that the wake before a turn (or a wake inside it) lists: one row each under its reply.
+ * A request another session settled, a request not settled, and one that the requests state does not hold have no row.
+ */
+function settledBy(
+  block: Extract<Block, { type: "turn" }>,
+  before: Block | undefined,
+  byId: Record<string, RequestSummary>,
+  sessionId: string,
+): RequestSummary[] {
+  const ids = [...(before?.type === "item" ? listedBy(before.item) : []), ...block.items.flatMap(listedBy)];
+  return [...new Set(ids)]
+    .map((id) => byId[id])
+    .filter((r): r is RequestSummary => r !== undefined && r.settled?.session === sessionId);
+}
+
 export function Messages(props: {
   items: ChatItemRecord[];
   delta: string;
@@ -337,8 +422,12 @@ export function Messages(props: {
   agentName: string;
   /** The session's state is `working`: a line under the last item says so. */
   working: boolean;
+  /** The session's ID and its project's name: the settled rows and the sentences of a wake block. */
+  sessionId: string;
+  projectName: string;
 }) {
-  const { items, delta, running, readOnly, onAnswer, agentId, agentName, working } = props;
+  const { items, delta, running, readOnly, onAnswer, agentId, agentName, working, sessionId, projectName } = props;
+  const { state: requestsState } = useRequests();
   const bySeq = new Map(items.map((i) => [i.seq, i]));
   const answers = new Map<number, ChatItemRecord>();
   for (const it of items) {
@@ -363,7 +452,7 @@ export function Messages(props: {
 
   const nowMs = Date.now();
   let previousDay: string | null = null;
-  const shared: Shared = { items, bySeq, answers, running, readOnly, onAnswer };
+  const shared: Shared = { items, bySeq, answers, running, readOnly, onAnswer, projectName };
 
   return (
     <div className="messages" role="log" aria-label="Messages">
@@ -374,6 +463,8 @@ export function Messages(props: {
           const divider = day !== null && day !== previousDay ? <DayDivider key={`day-${day}`} label={dayLabel(day, nowMs)} /> : null;
           if (day !== null) previousDay = day;
           const key = head ? head.seq : `open-${index}`;
+          // The turn that follows a `wake` item, or holds one: the requests that block lists and this session settled.
+          const settled = block.type === "turn" ? settledBy(block, blocks[index - 1], requestsState.byId, sessionId) : [];
           const view =
             block.type === "item" ? (
               <ItemView key={key} item={block.item} {...shared} />
@@ -385,6 +476,7 @@ export function Messages(props: {
                 delta={index === openIndex && block.result === null ? delta : ""}
                 agentId={agentId}
                 agentName={agentName}
+                settled={settled}
                 {...shared}
               />
             );

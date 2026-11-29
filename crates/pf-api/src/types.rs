@@ -175,6 +175,12 @@ pub struct ApiStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub server: Option<ServerRef>,
+    /// The controller's operating system as its config holds it (`linux`, `macos`, ...). Left out by
+    /// a server that does not send it. The app reads it to say that a server that does not run Linux
+    /// settles nothing below the line yet (`r2.s3.w5`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub os: Option<String>,
 }
 
 /// The body of every error answer of the API. It never holds a token, a code or a key.
@@ -217,6 +223,45 @@ pub struct DevicePairing {
     pub schema_version: u32,
     pub code: String,
     pub expires_at: String,
+}
+
+// ------------------------------------------------------------------ the clear grant
+
+/// One row of a project's clear grant, as `grant list` shows it (ADR-0005, amended). A revoke ends a
+/// generation, and the next grant takes the next one. `live` is true for the one row of a live
+/// project that has no revoke: a removed project's row is never live.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ClearGrant {
+    pub project_id: String,
+    pub agent_id: String,
+    #[ts(type = "number")]
+    pub generation: u64,
+    pub granted_by: String,
+    pub granted_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revoked_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revoked_at: Option<String>,
+    pub live: bool,
+}
+
+/// The answer of `grant_list`: every row asked for, by project, and in a project newest generation
+/// first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct GrantList {
+    pub schema_version: u32,
+    pub grants: Vec<ClearGrant>,
+}
+
+/// The answer of `grant_clear` and `grant_revoke`: the row the command wrote. `replayed` is true when
+/// the command ID was admitted before with the same content.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct GrantChanged {
+    pub schema_version: u32,
+    pub replayed: bool,
+    pub grant: ClearGrant,
 }
 
 // ------------------------------------------------------------------ the listener's state
@@ -737,14 +782,17 @@ pub enum SettingScopeKind {
     BuiltIn,
 }
 
-/// How a key combines the rows of its scope chain. `override` is the one mode built: the most
-/// specific row wins whole, and every other stored row on the chain is masked. Later modes (`union`,
-/// `min`) add variants, with no migration.
+/// How a key combines the rows of its scope chain. `override`: the most specific row wins whole, and
+/// every other stored row on the chain is masked. `intersect`: every stored row cuts the built-in
+/// list. Later modes (`union`, `min`) add variants, with no migration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(rename_all = "snake_case")]
 pub enum SettingMerge {
     Override,
+    /// The value is the built-in list cut by every stored value on the chain, in the built-in order.
+    /// No row hides another, so `masked` is empty (`authority.clear_acts`).
+    Intersect,
 }
 
 /// When a change of a setting takes effect.
@@ -903,6 +951,60 @@ pub struct RequestSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub summary: Option<String>,
+    /// Which side of the line the request is on: `below` (the project's clear grant may settle it,
+    /// or the claim) or `above` (the claim alone). The engine computes it at each read from the
+    /// request's cause and its track's merge, and never stores it. A request whose class cannot be
+    /// computed reads `above`. Left out by a controller that has no line class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<String>,
+    /// Who settled the request, under which grant, with which act and why. Present for a request
+    /// that the Orchestrator settled with `settle`, and for no other. For such a request `line` is
+    /// the class that the settle recorded, not a computed one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub settled: Option<RequestSettled>,
+    /// When the Orchestrator was woken for the request: the time the woken turn's result was
+    /// stored (`docs/contracts/requests.md`, "The wake"). Present for an open request below the
+    /// line that a wake listed and whose turn ended, and for no other. A client that does not know
+    /// the field decodes the frame as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub woken_at: Option<String>,
+}
+
+/// What a settle recorded on its request (`docs/contracts/requests.md`, "Settle"): the act, the
+/// stage a `redispatch` resumed at, the reason (redacted and bounded), the chat session that
+/// settled, and the grant it acted under.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RequestSettled {
+    pub act: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub to_stage: Option<String>,
+    pub reason: String,
+    pub session: String,
+    pub project: String,
+    #[ts(type = "number")]
+    pub generation: u64,
+    pub agent: String,
+    /// What the act's effect did, from the stored `settle-result` (`ran`, `attached`, `gone`,
+    /// `failed` or `unknown`). Left out for an act with no effect, and while the effect has no
+    /// result (`r2.s3.w5`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub result: Option<String>,
+}
+
+/// The answer of `settle`. `replayed` is true when the settle was admitted before: `settled` is then
+/// the first record, with the first reason.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SettleAnswer {
+    pub schema_version: u32,
+    pub request_id: String,
+    pub revision: u32,
+    pub replayed: bool,
+    pub settled: RequestSettled,
 }
 
 /// The answer of `show`: the summary, the request's body and answer, the decision block, and the
@@ -1046,6 +1148,11 @@ pub struct RequestList {
     pub open: u64,
     pub requests: Vec<RequestSummary>,
     pub claim: Option<ClaimRecord>,
+    /// The live clear grants: one for each project whose Orchestrator may settle what is below the
+    /// line. A removed project's grant is never here. Left out when no grant is live.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ClearGrant>>", optional)]
+    pub grants: Vec<ClearGrant>,
 }
 
 /// The arguments of `requests`.
@@ -1074,6 +1181,25 @@ pub enum ConfirmVerb {
     Answer,
     Clear,
     Ack,
+}
+
+/// The two verbs that give and end the clear grant: the verb of a `grant` confirm code (`r2.s3.w5`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(rename_all = "snake_case")]
+pub enum GrantVerb {
+    GrantClear,
+    GrantRevoke,
+}
+
+impl GrantVerb {
+    /// The verb's name on the wire and in the ledger.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GrantVerb::GrantClear => "grant_clear",
+            GrantVerb::GrantRevoke => "grant_revoke",
+        }
+    }
 }
 
 /// What a confirm code is for. The tag `kind` names the subject, so a later subject is a new tag and
@@ -1107,6 +1233,10 @@ pub enum ConfirmSubjectArg {
         proposal: String,
         plan_sha256: String,
     },
+    /// A project's clear grant and the verb that gives or ends it. The device names the project and
+    /// the verb; the controller reads the generation at issue and binds it. A grant code takes no
+    /// claim (`r2.s3.w5`).
+    Grant { project_id: String, verb: GrantVerb },
 }
 
 /// The arguments of `confirm_code`.
@@ -1170,6 +1300,30 @@ pub struct ConfirmIssued {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub start: Option<StartShown>,
+    /// A grant code: the typed facts of the grant it binds. Absent for a request code and an arm code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub grant: Option<GrantShown>,
+}
+
+/// The grant a `grant` code binds, as the app shows it: the project, the verb and the generation the
+/// code was issued for (`r2.s3.w5`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct GrantShown {
+    pub project_id: String,
+    pub project_name: String,
+    pub verb: GrantVerb,
+    #[ts(type = "number")]
+    pub generation: u64,
+}
+
+/// The arguments of `grant_clear` and `grant_revoke` from a paired device: the project, a confirm
+/// code from a `grant` subject, and a command ID (`r2.s3.w5`). The answer is `GrantChanged`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DeviceGrantArgs {
+    pub project_id: String,
+    pub code: String,
+    pub command_id: String,
 }
 
 /// The proposal an arm code binds, as the dialog shows it.
@@ -1397,11 +1551,18 @@ pub enum RequestFrame {
     Requests {
         requests: Vec<RequestSummary>,
         claim: Option<ClaimRecord>,
+        /// The live clear grants, with the rule of `RequestList.grants`: left out when none is
+        /// live (`r2.s3.w5`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<ClearGrant>>", optional)]
+        grants: Vec<ClearGrant>,
     },
     /// A request opened, was revised, answered or withdrawn.
     Request { request: RequestSummary },
     /// The current claim changed.
     Claim { claim: Option<ClaimRecord> },
+    /// The set of live clear grants changed: all of them, as the live set stands now (`r2.s3.w5`).
+    Grants { grants: Vec<ClearGrant> },
 }
 
 // ------------------------------------------------------------------ the notice frame (r2.s11.w3)
@@ -1529,6 +1690,11 @@ pub fn export_all(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError> {
     FolderEntry::export_all(cfg)?;
     FolderList::export_all(cfg)?;
     DeviceRecord::export_all(cfg)?;
+    ClearGrant::export_all(cfg)?;
+    GrantList::export_all(cfg)?;
+    GrantChanged::export_all(cfg)?;
+    RequestSettled::export_all(cfg)?;
+    SettleAnswer::export_all(cfg)?;
     PairRequest::export_all(cfg)?;
     PairResult::export_all(cfg)?;
     ServerRef::export_all(cfg)?;
@@ -1592,6 +1758,9 @@ pub fn export_all(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError> {
     ShowArgs::export_all(cfg)?;
     ConfirmVerb::export_all(cfg)?;
     ConfirmSubjectArg::export_all(cfg)?;
+    GrantVerb::export_all(cfg)?;
+    GrantShown::export_all(cfg)?;
+    DeviceGrantArgs::export_all(cfg)?;
     ConfirmCodeArgs::export_all(cfg)?;
     ConfirmSubjectShown::export_all(cfg)?;
     ConfirmIssued::export_all(cfg)?;

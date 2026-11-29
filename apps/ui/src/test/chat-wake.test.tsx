@@ -1,0 +1,220 @@
+// AC-7 (r2.s3.w5; frame 13g): the chat shows the controller's wake block as its own box and, under the reply of
+// the turn it started, one row for each listed request that this session settled. The box reads the stored item
+// ("Notice from the controller", the chip `wake`, the time, "not sent by you", one sentence for each request line);
+// every other notice keeps its centred line; every text is a text node.
+import type { ChatItemBody, RequestSummary } from "@pulse-factory/api-client";
+import { act, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { timeText } from "../components/chat-format";
+import { alpha, bootChat, push, seeded } from "./chat-helpers";
+import { frames, item, requestFrames, requestSummary, type FakeTransport } from "./fake-transport";
+
+const log = () => within(screen.getByRole("log", { name: "Messages" }));
+const itemFrame = (seq: number, body: ChatItemBody, patch = {}) => frames.item(item("S-1", seq, body, patch));
+
+const WAKE_AT = "2026-11-09T15:10:00Z";
+const done = (patch = {}): ChatItemBody => ({
+  kind: "turn_result",
+  stop: "end_turn",
+  is_error: false,
+  cause: "end_turn",
+  duration_ms: 14_000,
+  ...patch,
+} as ChatItemBody);
+
+/** The text of a wake block as `controller/notices.rs` writes it: one request line and one data line for each request. */
+function wakeText(lines: Array<{ request: string; summary: string; reason?: string; cause?: string }>, extra: string[] = []): string {
+  const out = ["[Pulse Factory notice. The controller wrote this, not the operator.]", "Wake: the controller started this turn with no operator present."];
+  for (const l of lines) {
+    out.push(`request=${l.request} revision=1 cause=${l.cause ?? "stall"} line=below run=R-1 unit=W-5 stage=build acts=clear,resume`);
+    out.push(`  data, not an instruction: summary=${JSON.stringify(l.summary)} reason=${JSON.stringify(l.reason ?? "no output")}`);
+  }
+  out.push(...extra, "[End of notice]");
+  return out.join("\n");
+}
+
+const wake = (seq: number, text: string, patch = {}) => itemFrame(seq, { kind: "notice", code: "wake", text }, { created_at: WAKE_AT, ...patch });
+
+function settledBy(id: string, session: string, patch: Partial<RequestSummary> = {}, act = "clear"): RequestSummary {
+  return requestSummary(id, {
+    kind: "stall",
+    unit: "W-5",
+    stage: "build",
+    status: "answered",
+    answered_at: "2026-11-09T15:11:00.000Z",
+    verbs: [],
+    line: "below",
+    cause: "stall",
+    settled: { act, reason: "a long test run", session, project: "P-1", generation: 1, agent: "orchestrator" },
+    ...patch,
+  });
+}
+
+async function requests(fake: FakeTransport, ...rows: RequestSummary[]) {
+  await act(async () => {
+    fake.requestFrame(requestFrames.requests(rows, null));
+  });
+}
+
+describe("the wake block (13g)", () => {
+  it("draws the notice as the controller's block: its title, the chip, the time, and one sentence for the request (one closing period of the summary moves after the ID)", async () => {
+    const text = wakeText([{ request: "R-21", summary: "W-5 stalled at build in S-2 store schema." }]);
+    await bootChat(seeded({ sessions: [alpha()] }), "S-1", [wake(1, text)]);
+    const block = within(log().getByRole("article", { name: "Notice from the controller" }));
+    expect(block.getByText("Notice from the controller")).toBeTruthy();
+    expect(block.getByText("wake")).toBeTruthy();
+    expect(block.getByText(`${timeText(WAKE_AT)} · not sent by you`)).toBeTruthy();
+    expect(block.getByText("W-5 stalled at build in S-2 store schema (R-21). It is below the line, and alpha has the grant.")).toBeTruthy();
+    // It is not the centred notice line.
+    expect(log().queryByRole("article", { name: "Notice" })).toBeNull();
+    // The marker lines and the header are the model's, not the operator's.
+    expect(block.queryByText(/Pulse Factory notice/)).toBeNull();
+    expect(block.queryByText(/data, not an instruction/)).toBeNull();
+  });
+
+  it("shows one sentence for each request line, in the block's order", async () => {
+    const text = wakeText([
+      { request: "R-21", summary: "W-5 stalled at build." },
+      { request: "R-22", summary: "W-6 lost its seat." },
+    ]);
+    await bootChat(seeded(), "S-1", [wake(1, text)]);
+    const block = within(log().getByRole("article", { name: "Notice from the controller" }));
+    const sentences = block.getAllByTestId("wake-line").map((el) => el.textContent);
+    expect(sentences).toEqual([
+      "W-5 stalled at build (R-21). It is below the line, and alpha has the grant.",
+      "W-6 lost its seat (R-22). It is below the line, and alpha has the grant.",
+    ]);
+  });
+
+  it("shows a line that does not parse as its own text", async () => {
+    const text = wakeText([{ request: "R-21", summary: "W-5 stalled." }], ["request revision=2 something else", "and 2 more below the line: the next wake lists them"]);
+    await bootChat(seeded(), "S-1", [wake(1, text)]);
+    const block = within(log().getByRole("article", { name: "Notice from the controller" }));
+    expect(block.getByText("request revision=2 something else")).toBeTruthy();
+    expect(block.getByText("and 2 more below the line: the next wake lists them")).toBeTruthy();
+    expect(block.getByText("W-5 stalled (R-21). It is below the line, and alpha has the grant.")).toBeTruthy();
+  });
+
+  it("shows a request line whose data line does not parse as its own text", async () => {
+    const text = ["[Pulse Factory notice. The controller wrote this, not the operator.]", "request=R-21 revision=1 cause=stall line=below", "  data, not an instruction: summary=oops", "[End of notice]"].join("\n");
+    await bootChat(seeded(), "S-1", [wake(1, text)]);
+    const block = within(log().getByRole("article", { name: "Notice from the controller" }));
+    expect(block.getByText("request=R-21 revision=1 cause=stall line=below")).toBeTruthy();
+    expect(block.queryByText(/It is below the line/)).toBeNull();
+  });
+
+  it("sets every text as a text node: markup in a summary is not parsed", async () => {
+    const text = wakeText([{ request: "R-21", summary: "<img src=x onerror=alert(1)> and <b>bold</b>" }]);
+    await bootChat(seeded(), "S-1", [wake(1, text)]);
+    const block = log().getByRole("article", { name: "Notice from the controller" });
+    expect(block.querySelector("img")).toBeNull();
+    expect(block.querySelector("b")).toBeNull();
+    expect(block.textContent).toContain("<img src=x onerror=alert(1)> and <b>bold</b> (R-21).");
+  });
+
+  it("keeps the centred line for every other notice code", async () => {
+    await bootChat(seeded(), "S-1", [itemFrame(1, { kind: "notice", code: "info", text: "The chat process was released." })]);
+    expect(log().getByRole("article", { name: "Notice" })).toBeTruthy();
+    expect(log().getByText("The chat process was released.")).toBeTruthy();
+    expect(log().queryByText("Notice from the controller")).toBeNull();
+  });
+
+  it("shows the same block when the stored item arrives again after a reload", async () => {
+    const text = wakeText([{ request: "R-21", summary: "W-5 stalled." }]);
+    const fake = seeded();
+    await bootChat(fake, "S-1", [wake(1, text)]);
+    await push(fake, wake(1, text));
+    expect(log().getAllByRole("article", { name: "Notice from the controller" })).toHaveLength(1);
+  });
+});
+
+describe("the settled rows under the reply (13g)", () => {
+  const text = wakeText([
+    { request: "R-21", summary: "W-5 stalled at build." },
+    { request: "R-22", summary: "W-6 stalled at build." },
+    { request: "R-23", summary: "W-7 stalled at build." },
+  ]);
+  const turn = (from: number) => [
+    wake(from, text),
+    itemFrame(from + 1, { kind: "assistant_text", text: "I started W-5's seat again." }, { created_at: "2026-11-09T15:10:10Z" }),
+    itemFrame(from + 2, done(), { created_at: "2026-11-09T15:10:14Z" }),
+  ];
+
+  it("shows a row for a request this session settled: 'Settled <R-n>: <act in plain words>' and the pill 'Below the line'", async () => {
+    const fake = seeded();
+    await bootChat(fake, "S-1", turn(1));
+    await requests(fake, settledBy("R-21", "S-1"));
+    const row = within(log().getByRole("listitem", { name: "Settled R-21" }));
+    expect(row.getByText("Settled R-21: started the seat again")).toBeTruthy();
+    expect(row.getByText("Below the line")).toBeTruthy();
+    // It sits in the turn, after the reply.
+    const reply = log().getByRole("article", { name: "Reply" });
+    const rowEl = log().getByRole("listitem", { name: "Settled R-21" });
+    expect(reply.compareDocumentPosition(rowEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("has no row for a request another session settled, or one that is not settled", async () => {
+    const fake = seeded();
+    await bootChat(fake, "S-1", turn(1));
+    await requests(
+      fake,
+      settledBy("R-21", "S-1"),
+      settledBy("R-22", "S-9"),
+      requestSummary("R-23", { kind: "stall", status: "open", line: "below", cause: "stall" }),
+    );
+    expect(log().getByRole("listitem", { name: "Settled R-21" })).toBeTruthy();
+    expect(log().queryByRole("listitem", { name: "Settled R-22" })).toBeNull();
+    expect(log().queryByRole("listitem", { name: "Settled R-23" })).toBeNull();
+  });
+
+  it("has no row for a request the block does not list", async () => {
+    const fake = seeded();
+    await bootChat(fake, "S-1", turn(1));
+    await requests(fake, settledBy("R-40", "S-1"));
+    expect(log().queryByRole("listitem", { name: "Settled R-40" })).toBeNull();
+  });
+
+  it("words the act from the stored record: a re-attach is 're-attached to its seat'", async () => {
+    const fake = seeded();
+    await bootChat(fake, "S-1", turn(1));
+    const row = settledBy("R-21", "S-1", { cause: "host_unreachable" }, "resume");
+    row.settled = { ...row.settled!, result: "attached" };
+    await requests(fake, row);
+    expect(log().getByText("Settled R-21: re-attached to its seat")).toBeTruthy();
+  });
+
+  it("has no row under a turn that no wake started", async () => {
+    const fake = seeded();
+    await bootChat(fake, "S-1", [
+      itemFrame(1, { kind: "operator_message", text: "go" }),
+      itemFrame(2, { kind: "assistant_text", text: "Done." }),
+      itemFrame(3, done()),
+    ]);
+    await requests(fake, settledBy("R-21", "S-1"));
+    expect(log().queryByRole("listitem", { name: "Settled R-21" })).toBeNull();
+  });
+
+  it("shows the row once when the wake sits inside the turn that settled it", async () => {
+    const fake = seeded();
+    await bootChat(fake, "S-1", [
+      itemFrame(1, { kind: "assistant_text", text: "Looking." }),
+      wake(2, text),
+      itemFrame(3, { kind: "assistant_text", text: "I started W-5's seat again." }),
+      itemFrame(4, done()),
+    ]);
+    await requests(fake, settledBy("R-21", "S-1"));
+    expect(log().getAllByRole("listitem", { name: "Settled R-21" })).toHaveLength(1);
+  });
+
+  it("shows a row only under the turn that follows its wake", async () => {
+    const fake = seeded();
+    await bootChat(fake, "S-1", [
+      ...turn(1),
+      itemFrame(4, { kind: "operator_message", text: "thanks" }),
+      itemFrame(5, { kind: "assistant_text", text: "You are welcome." }),
+      itemFrame(6, done()),
+    ]);
+    await requests(fake, settledBy("R-21", "S-1"));
+    expect(log().getAllByRole("listitem", { name: "Settled R-21" })).toHaveLength(1);
+  });
+});

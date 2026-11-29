@@ -11,6 +11,8 @@
 // twice across the snapshot, so a request is kept by ID and judged by its revision and status.
 import type {
   ClaimRecord,
+  ClearGrant,
+  GrantChanged,
   RequestActed,
   RequestDetail,
   RequestFrame,
@@ -30,6 +32,10 @@ export interface RequestsState {
   runs: RunList | null;
   /** A `requests` snapshot or read has arrived. */
   loaded: boolean;
+  /** The live clear grants, by project (r2.s3.w5). A project with no entry holds none. */
+  grants: Record<string, ClearGrant>;
+  /** A `requests` snapshot, a read or a `grants` frame has told the grants. */
+  grantsLoaded: boolean;
 }
 
 export type RequestsAction =
@@ -38,18 +44,38 @@ export type RequestsAction =
   | { type: "read"; list: RequestList }
   /** The request an act answered (`RequestActed.request`): it applies like a frame. */
   | { type: "acted"; acted: RequestActed }
+  /** The answer of `grantClear` or `grantRevoke` (`GrantChanged`): it applies at once; a lower generation is ignored. */
+  | { type: "granted"; changed: GrantChanged }
   | { type: "body"; detail: RequestDetail }
   | { type: "runs"; runs: RunList };
 
-export const INITIAL_REQUESTS: RequestsState = { byId: {}, claim: null, bodies: {}, runs: null, loaded: false };
+export const INITIAL_REQUESTS: RequestsState = {
+  byId: {},
+  claim: null,
+  bodies: {},
+  runs: null,
+  loaded: false,
+  grants: {},
+  grantsLoaded: false,
+};
 
 export function bodyKey(id: string, revision: number): string {
   return `${id}@${revision}`;
 }
 
+/** Whether `incoming` tells something the held request does not: a first `woken_at`, or a new settle result. */
+function gainsDetail(held: RequestSummary, incoming: RequestSummary): boolean {
+  if (incoming.woken_at !== undefined && held.woken_at === undefined) return true;
+  const result = incoming.settled?.result;
+  return result !== undefined && result !== held.settled?.result;
+}
+
 /**
  * One request against the one held. A lower revision is ignored. At the same revision a status other
- * than `open` wins over `open` (a request leaves `open` once), and a duplicate changes nothing.
+ * than `open` wins over `open` (a request leaves `open` once), and a duplicate changes nothing. The
+ * server sends a frame with no new revision when a request is woken and when a settle's result is
+ * stored (r2.s3.w4, r2.s3.w5), so a frame at the same revision and status that gains one of those
+ * applies too, and a frame that lacks one never takes it away.
  */
 function applyRequest(byId: Record<string, RequestSummary>, incoming: RequestSummary): Record<string, RequestSummary> {
   const held = byId[incoming.id];
@@ -57,7 +83,8 @@ function applyRequest(byId: Record<string, RequestSummary>, incoming: RequestSum
     if (incoming.revision < held.revision) return byId;
     if (incoming.revision === held.revision) {
       // Only `open` -> not `open` moves a request at one revision.
-      if (!(held.status === "open" && incoming.status !== "open")) return byId;
+      const moves = held.status === "open" && incoming.status !== "open";
+      if (!moves && !(incoming.status === held.status && gainsDetail(held, incoming))) return byId;
     }
   }
   return { ...byId, [incoming.id]: incoming };
@@ -72,6 +99,23 @@ function applyClaim(held: ClaimRecord | null, incoming: ClaimRecord | null): Cla
   if (held !== null && incoming.generation < held.generation) return held;
   if (held !== null && JSON.stringify(held) === JSON.stringify(incoming)) return held;
   return incoming;
+}
+
+/** The live grants of a list, by project. */
+function grantsByProject(grants: ClearGrant[] | undefined): Record<string, ClearGrant> {
+  const out: Record<string, ClearGrant> = {};
+  for (const g of grants ?? []) if (g.live) out[g.project_id] = g;
+  return out;
+}
+
+/** The grants against the ones held: the same rows keep the same object, so nothing re-renders for nothing. */
+function applyGrants(state: RequestsState, grants: ClearGrant[] | undefined): RequestsState {
+  const next = grantsByProject(grants);
+  const same =
+    Object.keys(next).length === Object.keys(state.grants).length &&
+    Object.entries(next).every(([project, g]) => JSON.stringify(state.grants[project]) === JSON.stringify(g));
+  if (same && state.grantsLoaded) return state;
+  return { ...state, grants: same ? state.grants : next, grantsLoaded: true };
 }
 
 /**
@@ -100,13 +144,23 @@ function applySnapshot(
   return { ...state, byId, claim: nextClaim, loaded: true };
 }
 
+/** A snapshot with the grants it carries: the grants are replaced from it, and none when the key is absent. */
+function applySnapshotWithGrants(
+  state: RequestsState,
+  requests: RequestSummary[],
+  claim: ClaimRecord | null,
+  grants: ClearGrant[] | undefined,
+): RequestsState {
+  return applyGrants(applySnapshot(state, requests, claim), grants);
+}
+
 export function reduceRequests(state: RequestsState, action: RequestsAction): RequestsState {
   switch (action.type) {
     case "frame": {
       const frame = action.frame;
       switch (frame.type) {
         case "requests":
-          return applySnapshot(state, frame.requests, frame.claim);
+          return applySnapshotWithGrants(state, frame.requests, frame.claim, frame.grants);
         case "request": {
           const byId = applyRequest(state.byId, frame.request);
           return byId === state.byId ? state : { ...state, byId };
@@ -115,11 +169,26 @@ export function reduceRequests(state: RequestsState, action: RequestsAction): Re
           const claim = applyClaim(state.claim, frame.claim);
           return claim === state.claim ? state : { ...state, claim };
         }
+        case "grants":
+          return applyGrants(state, frame.grants);
       }
       return state;
     }
     case "read":
-      return applySnapshot(state, action.list.requests, action.list.claim);
+      return applySnapshotWithGrants(state, action.list.requests, action.list.claim, action.list.grants);
+    case "granted": {
+      const row = action.changed.grant;
+      const held = state.grants[row.project_id];
+      if (held !== undefined && row.generation < held.generation) return state;
+      if (row.live) {
+        if (held !== undefined && JSON.stringify(held) === JSON.stringify(row)) return state;
+        return { ...state, grants: { ...state.grants, [row.project_id]: row } };
+      }
+      if (held === undefined) return state;
+      const rest = { ...state.grants };
+      delete rest[row.project_id];
+      return { ...state, grants: rest };
+    }
     case "acted": {
       const { acted } = action;
       let next = state;

@@ -56,9 +56,9 @@ const KNOWN_FRAMES: [&str; 6] = [
     "tool_running",
 ];
 
-/// The `type` of every request frame (`RequestFrame`, `r1.s4.w3`). They ride every stream, whatever
-/// session it follows.
-const REQUEST_FRAMES: [&str; 3] = ["requests", "request", "claim"];
+/// The `type` of every request frame (`RequestFrame`, `r1.s4.w3`; `grants`, `r2.s3.w5`). They ride
+/// every stream, whatever session it follows.
+const REQUEST_FRAMES: [&str; 4] = ["requests", "request", "claim", "grants"];
 
 /// The `type` of every notice frame (`NoticeFrame`, `r2.s11.w3`). They ride every stream, whatever
 /// session it follows.

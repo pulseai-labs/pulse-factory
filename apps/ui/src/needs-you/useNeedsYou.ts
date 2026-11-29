@@ -4,8 +4,9 @@
 // closed dock stays mounted (`shell/SidePanel.tsx`) and passes `active: false`: it asks for no body until it opens
 // (`useRequestBodies`, which also asks again, on opening, for a body whose `show` failed on a down link).
 import type { RequestDetail, RequestSummary } from "@pulse-factory/api-client";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useConnection, useServerName } from "../state/connection";
+import { useGrantAct, type GrantActs, type GrantProject } from "../state/grants";
 import { answeredRecently, useRequests, type RequestsState } from "../state/requests";
 import type { CardEnv } from "./cards";
 import { useHeld } from "./held";
@@ -20,6 +21,10 @@ export interface NeedsYou {
   held: ReadonlyMap<string, number>;
   acts: ConfirmedActs;
   bodies: RequestBodies;
+  /** The press behind "Give <project> the grant…" on a card, and the project whose Give dialog is open (r2.s3.w5). */
+  grantActs: GrantActs;
+  giving: GrantProject | null;
+  setGiving(project: GrantProject | null): void;
   /** The spine's name of a run from the last run list, or `null`. */
   spineOf(run: string): string | null;
   /** A body held for the request at any revision, the newest first: the question of an answered row. */
@@ -30,9 +35,11 @@ export interface NeedsYou {
 export function useNeedsYou(options: { active?: boolean } = {}): NeedsYou {
   const active = options.active ?? true;
   const { state, open } = useRequests();
-  const { projects } = useConnection();
+  const { projects, os } = useConnection();
   const serverName = useServerName();
   const acts = useConfirmedAct();
+  const grantActs = useGrantAct();
+  const [giving, setGiving] = useState<GrantProject | null>(null);
   const held = useHeld();
   const answered = useMemo(() => answeredRecently(state, Date.now()), [state]);
   // Every open request needs its body (the merge card's PR, From and head SHA come from it, a run question's
@@ -69,12 +76,20 @@ export function useNeedsYou(options: { active?: boolean } = {}): NeedsYou {
       compact,
       projects,
       serverName,
+      grant: {
+        grants: state.grants,
+        os,
+        runs: state.runs,
+        lines: grantActs.lines,
+        onAskGive: setGiving,
+        onRetry: grantActs.retry,
+      },
       onAct: (act) => acts.press(request, act),
       onRetry: () => acts.retry(request.id),
       onRefresh: retry,
     }),
-    [detailOf, errors, spineOf, acts, retry, projects, serverName],
+    [detailOf, errors, spineOf, acts, retry, projects, serverName, state.grants, state.runs, os, grantActs],
   );
 
-  return { state, open, answered, held, acts, bodies, spineOf, bodyFor, envOf };
+  return { state, open, answered, held, acts, bodies, grantActs, giving, setGiving, spineOf, bodyFor, envOf };
 }

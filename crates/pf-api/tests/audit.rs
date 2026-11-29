@@ -94,6 +94,7 @@ impl ApiHost for Fake {
             key_spki_sha256: hex(&SPKI),
             device: None,
             server: None,
+            os: None,
         }
     }
 
@@ -239,6 +240,25 @@ async fn every_answer_calls_audit_once_with_its_outcome_and_status() {
     rig.answer_with(pf_ipc::Response::err("the root does not exist: /nope"));
     let (_, r) = rig.once(verb("project_add", Some(TOKEN), b"{}")).await;
     assert_eq!((r.status, r.outcome), (422, Outcome::Refused));
+
+    // A refusal of a grant verb: the word is in the record, and the verb and the device are named
+    // (`r2.s3.w5`).
+    let mut refused = pf_ipc::Response::err("project P-1 holds no clear grant");
+    refused.result = json!({ "refusal": "subject_moved" });
+    rig.answer_with(refused);
+    let (_, r) = rig.once(verb("grant_revoke", Some(TOKEN), b"{}")).await;
+    assert_eq!(
+        (r.verb.as_deref(), r.device.as_deref(), r.status, r.outcome),
+        (Some("grant_revoke"), Some("D-7"), 422, Outcome::Refused)
+    );
+    assert_eq!(r.refusal.as_deref(), Some("subject_moved"));
+    rig.answer_with(pf_ipc::Response::ok(json!({})));
+    let (_, r) = rig.once(verb("grant_clear", Some(TOKEN), b"{}")).await;
+    assert_eq!(
+        (r.verb.as_deref(), r.device.as_deref(), r.status, r.outcome),
+        (Some("grant_clear"), Some("D-7"), 200, Outcome::Ok)
+    );
+    rig.answer_with(pf_ipc::Response::err("the root does not exist: /nope"));
 
     // A host call that panics.
     *rig.fake.mode.lock().unwrap() = Mode::Panic;

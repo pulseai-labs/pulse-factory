@@ -126,6 +126,7 @@ impl ApiHost for Fake {
             key_spki_sha256: self.spki_hex.clone(),
             device: None,
             server: Some(self.server()),
+            os: None,
         }
     }
 

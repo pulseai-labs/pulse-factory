@@ -505,8 +505,7 @@ server. A device had no read of the server's disk.
 it lands, and that work's close marks it Accepted. It goes with ADR-0005's amendment of 2026-11-16 and
 ADR-0017. Per the allowlist rule, this amendment records each verb it adds.
 
-- **`grant_clear` and `grant_revoke` join the allowlist**, each with a confirm code that binds the
-  device, the project and the verb, as for `answer`. They are claim acts (ADR-0005, amended).
+- **`grant_clear` and `grant_revoke` join the allowlist**, each with a confirm code that binds the device, the project, the verb and the grant's generation at issue. The code takes no claim: they are operator acts on the `arm` pattern (ADR-0005, amended).
 - **`plugin_list` joins the allowlist. `plugin_add` and `plugin_remove` join it with a confirm code**
   that binds the package's content hash (ADR-0017).
 - **`settle` does not join the allowlist.** A device acts with the claim, never with the clear grant.
@@ -553,3 +552,34 @@ Per the allowlist rule, this amendment records each verb it adds.
   older server never calls an unknown verb.
 - **The generated types** `NoticeRecord`, `NoticeFrame`, `NoticeOutcome`, `NoticeAckArgs` and
   `NoticeAcked` join `apps/api-client/src/gen/` (ADR-0013).
+
+## Amendment, 2026-11-28 (Proposed): the grant verbs on the allowlist
+
+**Status: Proposed.** It takes effect when the code that builds it lands (work item `r2.s3.w5`), and the close of
+spine `r2.s3` marks it Accepted. It carries out the bullet of the amendment of 2026-11-16 above, with the claim
+act replaced by an operator act that takes no claim. Per the allowlist rule, this amendment records each verb it
+adds and each thing a device can now read or send.
+
+- **Two verbs join the allowlist: `grant_clear` and `grant_revoke`.** Each takes `{project_id, code,
+  command_id}` (`DeviceGrantArgs`) and answers a `GrantChanged`. Each runs the CLI's own plan and its own
+  command kind (`grant_clear`, `grant_revoke`) under `@controller`, so one place decides what a grant is.
+- **The `grant` subject of `confirm_code`** (`ConfirmSubjectArg::Grant`: `project_id` and `verb`). The code binds
+  the device, the project, the verb and the grant's generation at issue, and takes no claim. The answer's
+  `ConfirmIssued` gains an optional `grant` (`GrantShown`: `project_id`, `project_name`, `verb`, `generation`).
+  A grant that moved between the issue and the spend is `subject_moved`.
+- **`grant_list` and `settle` stay off the allowlist.** A device reads the live grants in the `grants` key of
+  `requests` and in a `grants` frame of the stream (`RequestFrame::Grants`). `settle` names its caller from the
+  caller's process and host, which a device has not.
+- **Two optional fields.** `RequestSettled.result` (what the settle's effect did: `ran`, `attached`, `gone`,
+  `failed` or `unknown`) lets the app word a re-attach, and `ApiStatus.os` lets it say that a server that does not
+  run Linux settles nothing yet. Each is left out when absent, and no existing field changes its type.
+- **The stopped ledger.** While the controller's commands are stopped, a device's `grant_revoke` still commits,
+  as the CLI's does: the issue of its code has its own kind, `grant_revoke_code`, which passes the gate that the
+  revoke kinds pass. A device's `grant_clear` does not pass it, and the issue of its code is refused.
+- **The ledger.** `controller.ledger` holds `confirm_code <D-n> project=<P-n> verb=<verb> generation=<g>
+  command=<id>`, then `grant_clear … by=<D-n> command=<id>` or `grant_revoke … by=<D-n> command=<id>`. The
+  row's `granted_by` and `revoked_by` hold the device's holder label. Each call is one `api.ledger` line.
+  No confirm code is in any ledger, frame or error.
+- **The generated types** `DeviceGrantArgs`, `GrantShown` and `GrantVerb` join `apps/api-client/src/gen/`
+  (ADR-0013); `ConfirmSubjectArg`, `ConfirmIssued`, `RequestFrame`, `RequestSettled` and `ApiStatus` gain the
+  optional members above.

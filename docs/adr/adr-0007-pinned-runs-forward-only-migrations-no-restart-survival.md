@@ -56,14 +56,18 @@ session hosts of ADR-0001 (amendment of 2026-11-16).
   - **lost:** no host job exists, or its exit file is there. The controller records the exit, and the
     session is lost (tier 2);
   - **unreachable:** the job exists but gives no valid `hello` in time. The controller parks the
-    session with the reason "host unreachable" and never launches a second copy.
+    session with the reason "host unreachable" and never launches a second copy. The clear grant's
+    `resume` on such a park attaches to the recorded host again before any relaunch (ADR-0005): a
+    host that answers is rebound and its stage runs on, a gone host is replaced by a relaunch, and a
+    host that still does not answer parks the unit again.
 - **Tier 2: a lost session comes back from its launch record, never from defaults** (ADR-0003):
   - **a chat** resumes at the operator's next open, on the record's runtime and runtime session ID. A
     failed resume shows "context lost", and the operator chooses (ADR-0014);
   - **a seat** parks with a request, as before. A relaunch from its record needs the claim or the
     clear grant (ADR-0005, amendment of 2026-11-16), and counts against the run's armed launch
-    budget. The request says whether the relaunch resumes the runtime session or starts fresh with the
-    unit's handoff;
+    budget. A relaunch under the grant resets no outcome counter. The request says whether the relaunch
+    resumes the runtime session or starts fresh with the unit's handoff, and it says "starts fresh"
+    while no seat adapter resumes its runtime session;
   - **a terminal** starts a new shell at the next open, in the record's working directory with the
     record's environment. Its scrollback is lost, and the tab says so.
 - **Settings at a resume.** A resume uses the record's values, except a key whose registry entry

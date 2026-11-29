@@ -1137,6 +1137,7 @@ impl Controller {
                     spine: String::new(),
                     plan_sha256: plan_sha256.to_string(),
                 }),
+                grant: None,
             },
         };
         Response::ok(serde_json::to_value(shown).unwrap_or(Value::Null))
@@ -1408,5 +1409,6 @@ fn arm_issued(
             spine: p.plan.spine.clone(),
             plan_sha256: p.plan_sha256.clone(),
         }),
+        grant: None,
     }
 }

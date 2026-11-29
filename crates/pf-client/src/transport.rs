@@ -12,12 +12,12 @@ use std::time::Duration;
 use pf_api::code::PairingCode;
 use pf_api::types::{
     ApiStatus, ConfirmCodeArgs, ConfirmIssued, DeviceAckArgs, DeviceAnswerArgs, DeviceClearArgs,
-    DeviceRecord, NoticeAckArgs, NoticeAcked, PairRequest, PairResult, ProjectAddArgs,
-    ProjectChanged, ProjectList, RequestActed, RequestDetail, RequestList, RequestsArgs, RunList,
-    RunListArgs, ServerRef, SessionAnswerArgs, SessionChanged, SessionEndArgs,
-    SessionInterruptArgs, SessionList, SessionListArgs, SessionSendArgs, SessionSetArgs,
-    SessionStartArgs, SettingChanged, SettingsGetArgs, SettingsSetArgs, SettingsUnsetArgs,
-    SettingsView, ShowArgs,
+    DeviceGrantArgs, DeviceRecord, GrantChanged, NoticeAckArgs, NoticeAcked, PairRequest,
+    PairResult, ProjectAddArgs, ProjectChanged, ProjectList, RequestActed, RequestDetail,
+    RequestList, RequestsArgs, RunList, RunListArgs, ServerRef, SessionAnswerArgs, SessionChanged,
+    SessionEndArgs, SessionInterruptArgs, SessionList, SessionListArgs, SessionSendArgs,
+    SessionSetArgs, SessionStartArgs, SettingChanged, SettingsGetArgs, SettingsSetArgs,
+    SettingsUnsetArgs, SettingsView, ShowArgs,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -519,6 +519,17 @@ impl<S: DeviceStore> Transport<S> {
     /// to the long timeout.
     pub async fn ack(&self, args: DeviceAckArgs) -> Result<RequestActed, ClientError> {
         self.typed_verb("ack", &args).await
+    }
+
+    /// `grant_clear` from this device, spending a confirm code of a `grant` subject (`r2.s3.w5`).
+    /// The `code` stays out of every error text, as `answer`'s does.
+    pub async fn grant_clear(&self, args: DeviceGrantArgs) -> Result<GrantChanged, ClientError> {
+        self.typed_verb("grant_clear", &args).await
+    }
+
+    /// `grant_revoke` from this device, spending a confirm code of a `grant` subject (`r2.s3.w5`).
+    pub async fn grant_revoke(&self, args: DeviceGrantArgs) -> Result<GrantChanged, ClientError> {
+        self.typed_verb("grant_revoke", &args).await
     }
 
     /// `notice_ack`: the device has dealt with every notice at or below `position`. Call it only on

@@ -202,6 +202,8 @@ export function Chat(props: { sessionId: string }) {
         agentId={record.agent_id}
         agentName={name}
         working={record.state === "working" && !ended}
+        sessionId={record.id}
+        projectName={record.project_name}
       />
       <div className="chat-foot">
         <Column max={736}>

@@ -18,6 +18,7 @@ use pf_api::types::{
     SettingScope as WireScope, SettingScopeKind as WireKind, SettingValue, SettingsGetArgs,
     SettingsView,
 };
+use pf_engine::claim::Act;
 use pf_engine::port::agent::SessionRef;
 use pf_engine::port::chat::{DENY_COMMANDS_MAX, check_deny_commands};
 use pf_engine::port::store::{Effect, SettingRow, SettingScope, SettingScopeKind, Store};
@@ -101,6 +102,46 @@ pub const NOTIFY_KEYS: [(&str, u64, u64, u64); 5] = [
     (NOTIFY_RESEND_SECONDS, 10, 3600, 60),
 ];
 
+/// The key of the acts of the clear grant that a project's Orchestrator may use (`r2.s3.w2`). Its
+/// merge mode is `intersect`: every stored value on the chain cuts the built-in list of six acts. It
+/// is set at a project, an agent, or a project and agent, never at the server, and `settle` reads it
+/// fresh at each act.
+pub const AUTHORITY_CLEAR_ACTS: &str = "authority.clear_acts";
+
+/// The key of how many times `settle` may run a PR's failed checks again for one head SHA
+/// (`r2.s3.w3`): a whole number from 0 to 5, built-in 1, merge mode `override`, set at the server, a
+/// project, an agent, or a project and agent. `settle` reads it fresh at each `rerun_check`.
+pub const AUTHORITY_RERUN_CHECKS_PER_HEAD: &str = "authority.rerun_checks_per_head";
+
+/// The `authority.*` keys that hold a whole number, with their range and built-in value:
+/// (key, lowest, highest, built-in).
+pub const AUTHORITY_NUMBER_KEYS: [(&str, u64, u64, u64); 1] =
+    [(AUTHORITY_RERUN_CHECKS_PER_HEAD, 0, 5, 1)];
+
+/// The refusal of a write of [`AUTHORITY_CLEAR_ACTS`] at the server scope.
+const CLEAR_ACTS_SCOPE: &str =
+    "authority.clear_acts is set at a project, an agent, or a project and agent";
+
+/// The key that turns the wake of a project's Orchestrator off or on (`r2.s3.w4`, ADR-0016's
+/// amendment of 2026-11-24): a list of exactly one word, `["off"]` or `["below"]`. There is no `all`:
+/// the relay is deferred.
+pub const AUTOPILOT_WAKE: &str = "autopilot.wake";
+
+/// The key that bounds the wakes of a project in an hour: a whole number, 0 to 60. `0` is off.
+pub const AUTOPILOT_WAKES_PER_HOUR: &str = "autopilot.wakes_per_hour";
+
+/// The built-in of [`AUTOPILOT_WAKES_PER_HOUR`].
+pub const DEFAULT_WAKES_PER_HOUR: u64 = 6;
+
+/// The top of the range of [`AUTOPILOT_WAKES_PER_HOUR`].
+pub const WAKES_PER_HOUR_MAX: u64 = 60;
+
+/// The one word of [`AUTOPILOT_WAKE`] that lets a halt below the line wake the Orchestrator.
+pub const WAKE_BELOW: &str = "below";
+
+/// The word of [`AUTOPILOT_WAKE`] that turns the wake off.
+pub const WAKE_OFF: &str = "off";
+
 /// What a resume does with a key's value (ADR-0016's amendment of 2026-11-16, which calls the flag
 /// `applies`; `SettingApplies` of `pf-api` already names when a change takes effect, so the code
 /// names this flag `at_resume` and leaves the wire type alone).
@@ -155,7 +196,7 @@ pub const BUILT_IN_DENY: [&str; 15] = [
 ];
 
 /// The keys of this release, in the order `settings get` lists them.
-const KEYS: [&str; 12] = [
+const KEYS: [&str; 16] = [
     DENY_COMMANDS,
     SELF_TURN_CAP,
     PROPOSE_PER_MIN,
@@ -168,13 +209,21 @@ const KEYS: [&str; 12] = [
     NOTIFY_APP_MAX_WORDS,
     NOTIFY_ORCHESTRATOR_MAX_WORDS,
     NOTIFY_RESEND_SECONDS,
+    AUTHORITY_CLEAR_ACTS,
+    // `r2.s3.w3`'s `authority.rerun_checks_per_head` follows `authority.clear_acts`, and the two
+    // `autopilot.*` keys (`r2.s3.w4`) are last.
+    AUTHORITY_RERUN_CHECKS_PER_HEAD,
+    AUTOPILOT_WAKE,
+    AUTOPILOT_WAKES_PER_HOUR,
 ];
 
-/// The range and the built-in value of a `session.*` or a `notify.*` key: a whole number.
+/// The range and the built-in value of a `session.*`, a `notify.*` or an `authority.*` number key:
+/// a whole number.
 fn session_key(key: &str) -> Option<(u64, u64, u64)> {
     SESSION_KEYS
         .iter()
         .chain(NOTIFY_KEYS.iter())
+        .chain(AUTHORITY_NUMBER_KEYS.iter())
         .find(|(k, ..)| *k == key)
         .map(|(_, lo, hi, d)| (*lo, *hi, *d))
 }
@@ -194,16 +243,37 @@ fn applies_of(key: &str) -> SettingApplies {
     // A session key reaches a host when it starts, so a change applies at the next launch.
     // A `notify.*` key reads `next_turn` too: a third wire value would break the UI's typecheck, and
     // `docs/contracts/cli.md` says that for these keys it means the next notice (`r2.s11.w3`).
-    if key == SELF_TURN_CAP || key == PROPOSE_PER_MIN || key.starts_with("notify.") {
+    // `authority.clear_acts` reads `next_turn` too, and `docs/contracts/cli.md` says that for this key it
+    // means the next `settle` (`r2.s3.w2`).
+    // `authority.rerun_checks_per_head` reads `next_turn` too: for this key it means the next
+    // `settle` (`r2.s3.w3`). The two `autopilot.*` keys read `next_turn` too, and for them it means
+    // the next wake (`r2.s3.w4`).
+    if key == SELF_TURN_CAP
+        || key == PROPOSE_PER_MIN
+        || key == AUTHORITY_CLEAR_ACTS
+        || key == AUTHORITY_RERUN_CHECKS_PER_HEAD
+        || key.starts_with("notify.")
+        || key.starts_with("autopilot.")
+    {
         SettingApplies::NextTurn
     } else {
         SettingApplies::NextLaunch
     }
 }
 
-/// The merge mode of `key`. Every key is `override`: the first row on the chain wins whole.
-fn merge_of(_key: &str) -> SettingMerge {
-    SettingMerge::Override
+/// The merge mode of `key`: `override` (the first row on the chain wins whole) for every key but
+/// `authority.clear_acts`, which is `intersect`.
+fn merge_of(key: &str) -> SettingMerge {
+    if key == AUTHORITY_CLEAR_ACTS {
+        SettingMerge::Intersect
+    } else {
+        SettingMerge::Override
+    }
+}
+
+/// The names of the six acts, in the built-in order.
+fn all_act_names() -> Vec<String> {
+    Act::ALL.iter().map(|a| a.as_str().to_string()).collect()
 }
 
 /// The built-in value of a known key.
@@ -214,6 +284,12 @@ fn built_in(key: &str) -> SettingValue {
         SettingValue::Number(DEFAULT_SELF_TURN_CAP)
     } else if key == PROPOSE_PER_MIN {
         SettingValue::Number(DEFAULT_PROPOSE_PER_MIN)
+    } else if key == AUTHORITY_CLEAR_ACTS {
+        SettingValue::List(all_act_names())
+    } else if key == AUTOPILOT_WAKE {
+        SettingValue::List(vec![WAKE_BELOW.to_string()])
+    } else if key == AUTOPILOT_WAKES_PER_HOUR {
+        SettingValue::Number(DEFAULT_WAKES_PER_HOUR)
     } else {
         SettingValue::List(BUILT_IN_DENY.iter().map(ToString::to_string).collect())
     }
@@ -243,6 +319,42 @@ fn check_value(key: &str, value: &Value) -> Result<SettingValue, String> {
                 "{PROPOSE_PER_MIN} is a whole number from 0 to {PROPOSE_PER_MIN_MAX} (0 is off), not {value}"
             )),
         },
+        AUTOPILOT_WAKE => match value.as_array().map(Vec::as_slice) {
+            Some([word]) if matches!(word.as_str(), Some(WAKE_OFF | WAKE_BELOW)) => {
+                Ok(SettingValue::List(vec![
+                    word.as_str().unwrap_or(WAKE_BELOW).to_string(),
+                ]))
+            }
+            _ => Err(format!(
+                "{AUTOPILOT_WAKE} is a list of one word, [\"{WAKE_OFF}\"] or [\"{WAKE_BELOW}\"], not {value}"
+            )),
+        },
+        AUTOPILOT_WAKES_PER_HOUR => match value.as_u64() {
+            Some(n) if n <= WAKES_PER_HOUR_MAX => Ok(SettingValue::Number(n)),
+            _ => Err(format!(
+                "{AUTOPILOT_WAKES_PER_HOUR} is a whole number from 0 to {WAKES_PER_HOUR_MAX} (0 is off), not {value}"
+            )),
+        },
+        AUTHORITY_CLEAR_ACTS => {
+            let names = all_act_names().join(", ");
+            let Some(items) = value.as_array() else {
+                return Err(format!(
+                    "{AUTHORITY_CLEAR_ACTS} is a list of act names ({names}), not {value}"
+                ));
+            };
+            let mut list = Vec::with_capacity(items.len());
+            for item in items {
+                match item.as_str().and_then(Act::parse) {
+                    Some(act) => list.push(act.as_str().to_string()),
+                    None => {
+                        return Err(format!(
+                            "{AUTHORITY_CLEAR_ACTS} holds act names only ({names}), and {item} is not one"
+                        ));
+                    }
+                }
+            }
+            Ok(SettingValue::List(list))
+        }
         DENY_COMMANDS => {
             let Some(items) = value.as_array() else {
                 return Err(format!(
@@ -488,6 +600,29 @@ impl Controller {
         project: Option<&str>,
         agent: Option<&str>,
     ) -> Result<Resolved, String> {
+        self.resolve_inner(key, project, agent, false)
+    }
+
+    /// [`Controller::resolve_setting`] for a read that must fail closed (the wake, `r2.s3.w4`): a
+    /// stored row that this binary cannot read is an error, where the plain read skips it and lets
+    /// the next scope or the built-in decide. A wake is spend, so a value it cannot read gives no
+    /// wake and never the built-in.
+    pub(super) fn resolve_setting_strict(
+        &self,
+        key: &str,
+        project: Option<&str>,
+        agent: Option<&str>,
+    ) -> Result<Resolved, String> {
+        self.resolve_inner(key, project, agent, true)
+    }
+
+    fn resolve_inner(
+        &self,
+        key: &str,
+        project: Option<&str>,
+        agent: Option<&str>,
+        strict: bool,
+    ) -> Result<Resolved, String> {
         if !KEYS.contains(&key) {
             return Err(unknown_key(key));
         }
@@ -507,11 +642,20 @@ impl Controller {
                     set_by: row.set_by,
                     set_at: row.set_at,
                 }),
+                Err(why) if strict => {
+                    return Err(format!(
+                        "the stored value of {key} at {} cannot be read: {why}",
+                        row.scope.text()
+                    ));
+                }
                 Err(why) => eprintln!(
                     "pulse-factory: the stored value of {key} at {} is skipped: {why}",
                     row.scope.text()
                 ),
             }
+        }
+        if merge_of(key) == SettingMerge::Intersect {
+            return Ok(resolve_intersect(key, layers));
         }
         match layers.split_first() {
             Some((winner, rest)) => Ok(Resolved {
@@ -528,6 +672,65 @@ impl Controller {
                 layers: Vec::new(),
                 masked: Vec::new(),
             }),
+        }
+    }
+
+    /// The acts that `authority.clear_acts` leaves for a project and an agent, and the scope the
+    /// value came from. A read that fails refuses the act, so the error comes back.
+    pub(super) fn resolved_clear_acts(
+        &self,
+        project: &str,
+        agent: &str,
+    ) -> Result<(Vec<String>, String), String> {
+        Self::clear_acts_of(self.resolve_setting(
+            AUTHORITY_CLEAR_ACTS,
+            Some(project),
+            Some(agent),
+        )?)
+    }
+
+    /// [`Controller::resolved_clear_acts`] for the wake (`r2.s3.w4`): a stored row that cannot be
+    /// read is an error, where the plain read skips it and lets a wider scope decide. A wake that
+    /// names acts the narrowing row may have cut gives no wake instead.
+    pub(super) fn resolved_clear_acts_strict(
+        &self,
+        project: &str,
+        agent: &str,
+    ) -> Result<(Vec<String>, String), String> {
+        Self::clear_acts_of(self.resolve_setting_strict(
+            AUTHORITY_CLEAR_ACTS,
+            Some(project),
+            Some(agent),
+        )?)
+    }
+
+    fn clear_acts_of(resolved: Resolved) -> Result<(Vec<String>, String), String> {
+        match resolved {
+            Resolved {
+                value: SettingValue::List(list),
+                from_text,
+                ..
+            } => Ok((list, from_text)),
+            _ => Err(format!("{AUTHORITY_CLEAR_ACTS} resolved to no list")),
+        }
+    }
+
+    /// The number of times `settle` may run the failed checks of a PR again for one head SHA, for a
+    /// project and an agent, read fresh. A read that fails refuses the act, so the error comes back.
+    pub(super) fn resolved_rerun_checks_per_head(
+        &self,
+        project: &str,
+        agent: &str,
+    ) -> Result<u32, String> {
+        match self.resolve_setting(AUTHORITY_RERUN_CHECKS_PER_HEAD, Some(project), Some(agent))? {
+            Resolved {
+                value: SettingValue::Number(n),
+                ..
+            } => u32::try_from(n)
+                .map_err(|_| format!("{AUTHORITY_RERUN_CHECKS_PER_HEAD} resolved to {n}")),
+            _ => Err(format!(
+                "{AUTHORITY_RERUN_CHECKS_PER_HEAD} resolved to no number"
+            )),
         }
     }
 
@@ -587,6 +790,20 @@ impl Controller {
                 eprintln!("pulse-factory: {key} is not read: {why}");
                 default
             }
+        }
+    }
+
+    /// [`Controller::notify_setting`] for the wake (`r2.s3.w4`): a stored row that cannot be read
+    /// is an error, and never the built-in.
+    pub(super) fn notify_setting_strict(
+        &self,
+        key: &str,
+        project: Option<&str>,
+        agent: Option<&str>,
+    ) -> Result<u64, String> {
+        match self.resolve_setting_strict(key, project, agent)?.value {
+            SettingValue::Number(n) => Ok(n),
+            SettingValue::List(_) => Err(format!("{key} resolved to a list, not a number")),
         }
     }
 
@@ -748,6 +965,9 @@ impl Controller {
         }
         if let Some(a) = &scope.agent_id {
             self.check_agent(a)?;
+        }
+        if raw.key == AUTHORITY_CLEAR_ACTS && scope.kind() == SettingScopeKind::Server {
+            return Err(CLEAR_ACTS_SCOPE.to_string());
         }
         let subject = format!("{}@{}", raw.key, scope.text());
         let who = by.text();
@@ -1023,6 +1243,35 @@ impl Controller {
             Err(text) if text == pf_engine::status::one_line_reason(why) => Ok(()),
             Err(text) => Err(text),
         }
+    }
+}
+
+/// The resolve of an `intersect` key: the built-in list cut by every stored value on the chain, in
+/// the built-in order. `from` names the most specific stored row, or `built_in`; `layers` lists every
+/// stored row; `masked` is empty, because no row hides another.
+fn resolve_intersect(key: &str, layers: Vec<SettingLayer>) -> Resolved {
+    let SettingValue::List(built) = built_in(key) else {
+        unreachable!("an intersect key has a list for its built-in value");
+    };
+    let value: Vec<String> = built
+        .into_iter()
+        .filter(|name| {
+            layers.iter().all(|l| match &l.value {
+                SettingValue::List(list) => list.contains(name),
+                SettingValue::Number(_) => true,
+            })
+        })
+        .collect();
+    let (from, from_text) = match layers.first() {
+        Some(top) => (top.scope.clone(), scope_text(&top.scope)),
+        None => (built_in_scope(), "built_in".to_string()),
+    };
+    Resolved {
+        value: SettingValue::List(value),
+        from,
+        from_text,
+        layers,
+        masked: Vec::new(),
     }
 }
 

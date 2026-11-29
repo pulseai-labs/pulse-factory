@@ -49,6 +49,11 @@ pub struct ArmPlan {
     /// from a proposal's snapshot. The CLI never sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect_package: Option<String>,
+    /// The most launches the arm summary shows for the run's pinned package (`most_launches`), or
+    /// `None` when they are unknown. The controller stores it once as the run's armed launch count:
+    /// a grant act that would pass it is refused (`r2.s3.w2`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_bound: Option<u64>,
 }
 
 /// The inputs of a plan, as plain values: what `arm` takes and what `propose` takes (but for
@@ -253,12 +258,17 @@ pub fn nudge_text(pkg: &Package) -> String {
 /// items × launches(track))`. The 2 is each stall's one relaunch.
 ///
 /// `launches(track)` is the launches of one unit of the track: each stage counts once, except a
-/// stage with `entered_by: outcome`, which counts 0; then every `outcomes` entry adds its `max`,
-/// because each time an entry fires it launches its `to` stage once.
+/// stage with `entered_by: outcome` or `entered_by: conflict`, which counts 0; then every `outcomes`
+/// entry adds its `max`, because each time an entry fires it launches its `to` stage once. A
+/// resolution takes its launch from the run's general room: the armed count reserves none for it.
 pub fn most_launches(pkg: &Package, items: Option<u64>) -> Option<u64> {
     let stages = |track: &str| -> u64 {
         pkg.file.track(track).map_or(0, |t| {
-            let once = t.stages.iter().filter(|s| !s.entered_by_outcome).count();
+            let once = t
+                .stages
+                .iter()
+                .filter(|s| !s.entered_by_outcome && !s.entered_by_conflict)
+                .count();
             let looped: u64 = t
                 .stages
                 .iter()
@@ -635,6 +645,7 @@ pub fn build_plan(inputs: &ArmInputs, workflow_dir: &Path) -> Result<Prepared, S
         target_dir,
         project_id: None,
         expect_package: None,
+        launch_bound: most_launches(&package, items),
     };
     Ok(Prepared {
         plan,

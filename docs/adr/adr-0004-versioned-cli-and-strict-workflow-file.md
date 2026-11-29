@@ -80,12 +80,20 @@ The API and the CLI share one set of verbs (ADR-0012).
 it lands, and that work's close marks it Accepted. It goes with ADR-0005's amendment of 2026-11-16 and
 ADR-0017.
 
-- **`settle`**: the clear grant's one verb. It names a request or a unit, one act of the grant's closed
-  list and a reason (ADR-0005, amended). Only the grant's holder may call it.
-- **`grant clear` and `grant revoke`**: claim acts that give or end a project's clear grant.
+- **`settle`**: the clear grant's one verb. It names a request at the revision the caller read, one act
+  of the grant's closed list and a reason (ADR-0005, amended). Only the grant's holder may call it.
+- **`grant clear`, `grant revoke` and `grant list`**: give, end and read a project's clear grant. The
+  first two are operator acts on the `arm` pattern: each passes the caller check and they
+  take no claim. A seat or a chat cannot call them.
 - **`plugin add`, `plugin list` and `plugin remove`** (ADR-0017). `plugin add` and `plugin remove` are
   claim acts. A seat or a chat cannot call them.
 - Each new verb takes `--json`, and its JSON carries a `schema_version`, as every verb does.
+- **A track's `merge` may declare `on_conflict` and `guarded`.** `on_conflict` names the conflict stage
+  (a stage with `entered_by: conflict`) and the `then` stage that follows it. `guarded` is a list of
+  path globs. Both are read from the run's pinned workflow, and the file refuses a track that declares
+  one without the other, or `on_conflict` under the rule `claim_ack`. When the conflict stage is
+  done, the controller compares the paths the resolution changed with `guarded`, and a match parks
+  the unit (ADR-0005, ADR-0006).
 - **A workflow file can come from an installed plugin.** It is read as strictly as before, and a run
   pins the plugin's content-hash manifest with it (ADR-0007). The plugins the workflow file declares for
   its seats are harness plugins, as before; a Pulse Factory plugin does not install them.

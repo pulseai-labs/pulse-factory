@@ -70,7 +70,9 @@ and the peer address.
 Needs a token. It answers 200 with `{"schema_version": 1, "version": "<server version>",
 "key_spki_sha256": "<64 hex digits>", "device": {…the calling device's record…}, "server": {"id":
 "<64 hex digits>", "name": "<name>"}}`. `server` is optional on the wire, so a client written before
-`r1.s3.w3` still parses the answer.
+`r1.s3.w3` still parses the answer. `os` (`r2.s3.w5`) is optional too: the controller's operating
+system as its configuration holds it (`linux`, `macos`, …). The app reads it to say that a server that
+does not run Linux settles nothing below the line yet. A server that does not send it leaves it out.
 
 ### `POST /v1/verbs/<verb>`
 
@@ -119,7 +121,33 @@ The same stream carries three more frames, the **request frames** (`RequestFrame
 type; the chat frames above do not change). Each holds a `RequestSummary`, as `requests` rows do, and
 a `ClaimRecord`. A client that does not know a `type` skips it. A `RequestSummary` in a request frame
 holds `cause` and `summary` for a request that has a decision block, and leaves them out for any other
-(a client that does not know them decodes the frame as before).
+(a client that does not know them decodes the frame as before). It also holds `line`, `below` or
+`above`: the side of the line the request is on (`requests.md`, "The line"). The controller computes
+it at each read, for an open request and for a closed one, except that a settled request reads the
+line that its settle recorded. A request that the Orchestrator settled also holds `settled`
+(`RequestSettled`: `act`, `to_stage`, `reason`, `session`, `project`, `generation`, `agent` and
+`result`; `requests.md`, "Settle"), and the field is left out for every other request. `result`
+(`r2.s3.w5`) is what the act's effect did, from the stored settle result (`ran`, `attached`, `gone`,
+`failed` or `unknown`). It is left out for an act with no effect and while the effect has no result,
+for example while a re-attach is pending. The controller stores it after the settle, so a request
+that was settled with no result sends one more `request` frame when the result is stored. It holds `woken_at` for
+an open request below the line that a wake listed and whose woken turn's result is stored: the time of
+the request's `woken:<R-n>` record, so a client can say that the Orchestrator was told, and when
+(`requests.md`, "The wake"). The field is left out for every other request. A client that does not
+know `line`, `settled` or `woken_at` decodes the frame as before.
+
+The stream also carries **a `grants` frame** (`r2.s3.w5`): `{"type":"grants","grants":[…ClearGrant…]}`.
+It holds every live clear grant (a `ClearGrant`: `project_id`, `agent_id`, `generation`, `granted_by`,
+`granted_at` and `live`), and it replaces the set the client holds. The controller sends it when the
+set differs from the last one it sent, whoever gave or ended a grant (the CLI or a paired device). The
+`requests` frame of a new stream and the answer of `requests` carry the same set in their `grants`
+key, which is left out when no grant is live. A client that does not know the frame skips it, and
+a removed project's grant is never in it.
+
+The chat stream's `notice` item (`{"kind":"notice","code":…,"text":…}`) has one more code, `wake`
+(`r2.s3.w4`): the block that the controller sent to the project's Orchestrator chat as a wake, stored
+before it is sent (`requests.md`, "The wake"). The text of a `wake` item holds only the controller's
+words and the quoted data lines of the block. A client that does not know a code shows the text.
 
 ```json
 {"type":"requests","requests":[{"id":"R-4","revision":1,"kind":"merge_ack","status":"open","run":"r1-s4","unit":null,"stage":"close","blocks":[],"opened_at":"2026-11-09T21:03:11.402Z","answered_at":null,"reason":"the spine PR waits for the claim's ack","verbs":["ack"],"pr":"pulseai-labs/pilot-fourseat#9","base":"main","head_sha":"9f2c0d1e5b7a43c8d6e1f0a2b3c4d5e6f7a8b9c0"}],"claim":{"generation":2,"holder":"device D-1 (MacBook)","device":"D-1","revoked":false,"claimed_at":"2026-11-09T21:04:50.118Z"}}
@@ -292,10 +320,20 @@ Each takes a JSON body. A state-changing verb takes a `command_id`: the same ID 
 returns the first record with `replayed` true and acts on nothing, with no second engine call and no
 second merge.
 
+`grant_clear` and `grant_revoke` are on the allowlist, each with a confirm code (`r2.s3.w5`, ADR-0012,
+amended). A device gives or ends a project's clear grant with them (`requests.md`, "The clear grant").
+`grant_list` stays off the allowlist: a device reads the live grants in `requests` and in a `grants`
+frame. `settle` is never on the allowlist: it names its caller from the caller's process and host,
+which a device has not, so it runs on the host over the socket only, and a device that calls it gets a
+403.
+
 - **`requests`**: `{"run"?: "<run>", "all"?: true}`. The answer is a `RequestList`: `schema_version`,
   `open`, `requests` (each a `RequestSummary` with `verbs`, `pr`, `base` and `head_sha` for a
-  `merge_ack`, and `cause` and `summary` for a request that holds a decision block) and `claim` (the
-  current claim, or null). It is the JSON of the CLI's `requests --json`.
+  `merge_ack`, `cause` and `summary` for a request that holds a decision block, `line` for every
+  request, and `settled` for a request that the Orchestrator settled), `claim` (the current claim, or null) and `grants` (the live clear grants, each a
+  `ClearGrant`: `project_id`, `agent_id`, `generation`, `granted_by`, `granted_at` and `live`; the
+  key is left out when no grant is live, and a removed project's grant is never in it). It is the
+  JSON of the CLI's `requests --json`.
 - **`show`**: `{"id": "R-4"}`. The answer is a `RequestDetail`: the summary and `body`, `answer`,
   `answer_generation` and `decision`. `decision` is the request's decision block (`requests.md`, "The
   decision block") as a `Decision`, with `DecisionOption`, `OptionEffect`, `Recommended`,
@@ -345,6 +383,38 @@ the request again: a revision between the card's render and the press is `subjec
 `controller.ledger` line of an act or an issue for an option adds ` option=<id>`. No token, code or
 answer text is in it. The new fields are optional on the wire: a client that does not know them still
 works.
+- **The `grant` subject of `confirm_code`** (`r2.s3.w5`): `{"subject": {"kind":"grant","project_id":"P-1",
+  "verb":"grant_clear"}, "command_id": "<id>"}`, with `verb` `grant_clear` or `grant_revoke`. The code
+  binds the device, the project, the verb and the grant's generation at issue: the next generation for a
+  `grant_clear`, the open row's for a `grant_revoke`. **The code takes no claim:** `generation` and
+  `holder` of the answer are null, and the spend reads no claim and moves none. The answer is a
+  `ConfirmIssued` with `grant` set to a `GrantShown` (`project_id`, `project_name`, `verb` and
+  `generation`), so a dialog can name what the code gives or ends; `subject.kind` is the verb and
+  `subject.request` is the project. A project that already holds the grant (for `grant_clear`), one with
+  no open grant (for `grant_revoke`), a removed project and an unknown one are each refused
+  `subject_moved` at issue, with the text of the cause (`project P-1 already holds the clear grant
+  (generation 1)`, `project P-1 holds no clear grant`, `project P-1 is removed`, `project P-1 is not in
+  the store`) and no admission. The issue is one admission under `@controller`, kind `confirm_code`
+  for a `grant_clear` and `grant_revoke_code` for a `grant_revoke`; the ledger line is `confirm_code
+  <D-n> project=<P-n> verb=<verb> generation=<g> command=<id>`.
+- **`grant_clear`** and **`grant_revoke`** (`r2.s3.w5`): `{"project_id","code","command_id"}`
+  (`DeviceGrantArgs`). The answer is a `GrantChanged`: `schema_version`, `replayed` and `grant` (the
+  `ClearGrant` row, with `live` true after a clear and false after a revoke). The call runs the CLI's own
+  plan and command kind (`grant_clear`, `grant_revoke`), under `@controller` with the caller's command ID.
+  The row's `granted_by` or `revoked_by` is the device's holder label, `device D-1 (MacBook)`. The
+  `controller.ledger` lines are `grant_clear <P-n> agent=orchestrator generation=<g> by=<D-n>
+  command=<id>` and `grant_revoke <P-n> generation=<g> by=<D-n> command=<id>`. A replay of the command
+  ID returns the first record with `replayed` true and writes no second line. A code for another
+  project or verb, a request code, an arm code, and a grant code spent on `answer`, `clear`, `ack` or
+  `arm` are each `code_subject`; an expired, spent or foreign code is `code_expired`, `code_used` or
+  `code_foreign`; a grant that moved between the issue and the spend (the CLI gave, ended or gave it
+  again) is `subject_moved` and writes no row. A grant a device gives wakes the project's requests that
+  waited below the line, as the CLI's does. **While the controller's commands are stopped** (its ledger
+  cannot be appended to), a device cannot give the grant (the issue is refused with the stopped text,
+  `controller commands are stopped: <why>`), and it can end it: the issue of a `grant_revoke` code and
+  the revoke commit to the store at once and their ledger lines wait in the outbox for the next start.
+  The request ledger has one `api.ledger` line for each call, with `verb=grant_clear` or
+  `verb=grant_revoke`, `device=<D-n>` and the outcome. No confirm code is in any ledger, frame or error.
 - **`notice_ack`** (`r2.s11.w3`): `{"position", "outcome"}` (`NoticeAckArgs`). The `outcome` is `shown` or
   `blocked`. It carries no command ID: the controller makes the admission's ID,
   `notice-ack:<device>:<position>`. The device deals with every notice at or below `position`, so the

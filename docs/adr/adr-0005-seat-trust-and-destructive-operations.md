@@ -292,46 +292,66 @@ them, so each one waits for the operator. A launched session must still never an
 
 **The clear grant's acts.** A closed list in code. No setting, plugin or workflow adds to it.
 1. Clear a park whose reason has the class `below` (ADR-0006, amendment of 2026-11-16).
-2. Resume a parked unit from its launch record (ADR-0003, amended), inside the run's armed caps.
-3. Re-run a failed check on an item PR.
+2. Resume a parked unit from its launch record (ADR-0003, amended), inside the run's armed caps. On a
+   park with the cause `host_unreachable`, the act
+   attaches to the recorded host again before any relaunch.
+3. Re-run the failed checks of a PR, at most `authority.rerun_checks_per_head` times for one head SHA.
 4. Dispatch a seat again, inside the dispatch cap and the run's armed launch count. It never raises
    either.
 5. Send a seat to resolve a merge conflict on an item branch or a spine branch, never on a default
-   branch. If the resolution changes a test or a spec file, the seat's done record says so, and the
-   controller parks the unit with an `above` reason.
-6. Close a request that a newer revision of the same request replaced.
+   branch. If the resolution changes a guarded path, the unit waits for the operator:
+   the controller compares the paths the resolution changed with the track's `guarded` globs,
+   and parks the unit with the cause `resolution_changed_guarded`, which is `above`, when one matches
+   or a read fails. Otherwise the unit goes to the track's `then` stage, so a reviewer sees the
+   resolution before the merge.
+6. Close a request that a newer revision of the same request replaced. `close_stale` has no object,
+   because a revision replaces its request in the same row, so no stale request exists.
 
 Each act is an admitted command with a command ID and one ledger line that names the grant, its
 generation, the acting session, the request or unit, and the reason.
+An act with an effect outside the store commits first and runs its effect after: the effect's result is its own command,
+`settle-result:<R-n>:<revision>`. Until the result is stored, no launch or merge of the unit is
+admitted, and a start-up reconcile closes a result that was never stored as `unknown` and parks the
+unit again, so an effect never runs twice.
 
-**The verb.** The grant acts through one verb of its own, `settle`, which names the request or unit,
-the act and a reason. It is not a claim verb: `answer`, `clear`, `ack`, `arm` and the rest still refuse
-every chat and seat. `settle` refuses every caller except a session that the controller identifies,
-from its host, as the grant's holder for the project of the request or unit. Granting and revoking are
-claim acts: `grant clear` and `grant revoke`, on the CLI and, with a confirm code, on a device
-(ADR-0012, amendment of 2026-11-16).
+**The verb.** The grant acts through one verb of its own, `settle`, which
+names a request at the revision the caller read, never a bare unit, and gives one act and a reason.
+The list is closed per cause: each cause admits only its own acts, and `--to` never names a later stage
+than the one the unit parked in. It is not a claim verb: `answer`, `clear`, `ack`, `arm` and the rest still refuse every
+chat and seat. `settle` refuses every caller except a session that the controller identifies, from
+its host, as the grant's holder for the project of the request. Giving and ending the
+grant, `grant clear` and `grant revoke`, pass the caller check that `arm` passes and take no claim.
+They run on the CLI and, with a confirm code, on a device (ADR-0012, amendment of 2026-11-16).
 
 **Above the line, for the claim only:** the merge ack into a default branch; an answer that changes a
 spec, an ADR, a rule set or a permission, including an implementer's clarification; a raise of a cap
-or a launch budget; `arm`; granting or revoking the clear grant; installing or removing a plugin; every
-settings write; a demo verdict; every request kind a plugin adds.
+or a launch budget; installing or removing a plugin; every settings write; a demo verdict; every
+request kind a plugin adds.
+
+**Above the line, for the operator, with no claim:** `arm`, and giving or ending the clear grant. Each
+passes the caller check that refuses a seat and a chat, and on a device each needs a confirm code.
 
 **Granting.** The grant is off until the operator grants it for a project, on the CLI or with a device
-confirm code. The operator revokes it at any time. A revoke bumps the grant's generation, and an act
-under an old generation is refused. `halt` does not revoke it, but `halt` stops every launch, so acts
-2, 4 and 5 cannot run. The setting `authority.clear_acts` (ADR-0016, amended) can narrow the list for a
+confirm code. The operator revokes it at any time. A revoke ends its generation, and the next grant takes
+the next one, so an act under an old generation is refused. A revoke commits even when the
+controller's commands are stopped, and its ledger line follows at the next start. A removed project's
+grant is not live. A device's confirm code comes with the device verbs. `halt` does not revoke the grant, and a halted run refuses every `settle`. The setting `authority.clear_acts` (ADR-0016, amended) can narrow the list for a
 project or an agent. It can never widen it.
 
 **The caller's session, read from its host.** An environment marker may only refuse; it never grants.
-- On Linux the controller reads the caller's PID from the socket's peer credentials (a pidfd) and its
-  cgroup from `/proc`. A cgroup inside a session host's unit names the session, whatever its
-  environment says. A double fork stays in the cgroup. So the refusals above get stronger against
-  mistakes: a seat or a chat that empties its environment or double-forks is still refused on the
-  claim verbs. The cgroup is not proof against a hostile session: any process of the user can write
+- On Linux the controller reads the caller's PID from the socket's peer credentials (a pidfd) and
+  walks the caller's ancestry to a live chat session's process. Under the `systemd` launcher it also
+  needs the caller's cgroup, read from `/proc`, to be the cgroup of that session's host unit: the
+  ancestry and the host's check must both name the same chat session. It checks again at the end
+  that no process of the chain exited and no PID was used again. A double fork stays in the cgroup.
+  So under `systemd` the grant verbs refuse a caller in a chat host unit's cgroup even when it has
+  no chat ancestor and an empty environment. Under `detached` that refusal does not exist: the
+  ancestry is the whole check, and the gap is a stated residue. The cgroup is not proof against a
+  hostile session: any process of the user can write
   itself into another cgroup of the user's own systemd tree, so it can pose as another session, or as
   the controller to a host.
 - On macOS there are no cgroups. The refusals stay the marker and the process ancestry, from the
-  host's PID, until a test run verifies a stronger mechanism. Until then `settle` is refused on macOS:
+  host's PID, until a test run verifies a stronger mechanism. Until then `settle` is refused on every OS but Linux:
   the grant may be issued there, but none of its acts is admitted on a marker.
 - **Known limit, unchanged in kind.** A same-user process can leave its cgroup (`systemd-run --user`),
   move itself into another cgroup of the user's systemd tree, write the store file, or call the
@@ -342,6 +362,7 @@ project or an agent. It can never widen it.
   own sandbox options are not enough: on a host whose AppArmor restricts unprivileged user namespaces,
   they silently do nothing. Inside such a sandbox a seat's hook needs a channel of its own to the
   controller. It is the direction, not this amendment.
+- **A woken turn keeps the chat's own tools.** A wake's turn runs with no operator present, with the chat's full tools, on a block that a seat's halt caused. The block holds only controller text and quotes a seat's words as data, and the grant's acts are bounded by `settle`'s checks, not by the persona. A woken turn in its own process with only read and `settle` tools was not taken.
 
 **Bypass plus personas** (operator, 2026-11-08).
 - Every launched session runs with its harness's permission prompts off. No harness prompt ever

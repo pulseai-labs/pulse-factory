@@ -11,6 +11,7 @@ import type {
   ChatRuntimeRecord,
   ChatSessionRecord,
   ClaimRecord,
+  ClearGrant,
   ConfirmCodeArgs,
   ConfirmIssued,
   Decision,
@@ -18,10 +19,12 @@ import type {
   DeviceAnswerArgs,
   DeviceArmArgs,
   DeviceClearArgs,
+  DeviceGrantArgs,
   DeviceRecord,
   FolderEntry,
   FolderList,
   FolderListArgs,
+  GrantChanged,
   NoticeAckArgs,
   NoticeAcked,
   NoticeRecord,
@@ -97,6 +100,8 @@ export type Method =
   | "runList"
   | "arm"
   | "noticeAck"
+  | "grantClear"
+  | "grantRevoke"
   | "openStream";
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
@@ -329,6 +334,19 @@ export function claimRecord(patch: Partial<ClaimRecord> = {}): ClaimRecord {
   };
 }
 
+/** A live clear grant of a project, as `requests` and the `grants` frame show it (r2.s3.w5). */
+export function clearGrant(project = "P-1", patch: Partial<ClearGrant> = {}): ClearGrant {
+  return {
+    project_id: project,
+    agent_id: "orchestrator",
+    generation: 1,
+    granted_by: "cli",
+    granted_at: "2026-11-28T09:30:00.000Z",
+    live: true,
+    ...patch,
+  };
+}
+
 export function runSummary(id: string, patch: Partial<RunSummary> = {}): RunSummary {
   return {
     id,
@@ -345,8 +363,12 @@ export function runSummary(id: string, patch: Partial<RunSummary> = {}): RunSumm
 
 /** The frames about requests on the stream (docs/contracts/api.md, `GET /v1/stream`). */
 export const requestFrames = {
-  requests(requests: RequestSummary[], claim: ClaimRecord | null = null): RequestFrame {
-    return { type: "requests", requests, claim };
+  requests(requests: RequestSummary[], claim: ClaimRecord | null = null, grants: ClearGrant[] = []): RequestFrame {
+    // The `grants` key is left out when no grant is live, as the server leaves it out (r2.s3.w5).
+    return grants.length > 0 ? { type: "requests", requests, claim, grants } : { type: "requests", requests, claim };
+  },
+  grants(grants: ClearGrant[]): RequestFrame {
+    return { type: "grants", grants };
   },
   request(request: RequestSummary): RequestFrame {
     return { type: "request", request };
@@ -357,10 +379,22 @@ export const requestFrames = {
 };
 
 /** The keys the fake server knows: the UI names none of them. */
-const SETTING_DEFS: Array<{ key: string; built_in: SettingValue; applies: "next_turn" | "next_launch" }> = [
+export const CLEAR_ACTS = ["clear", "resume", "rerun_check", "redispatch", "resolve_conflict", "close_stale"];
+
+const SETTING_DEFS: Array<{
+  key: string;
+  built_in: SettingValue;
+  applies: "next_turn" | "next_launch";
+  merge?: "override" | "intersect";
+}> = [
   { key: "chat.self_turn_cap", built_in: 4, applies: "next_turn" },
   { key: "chat.deny_commands", built_in: ["rm -rf"], applies: "next_launch" },
   { key: "chat.propose_per_min", built_in: 6, applies: "next_turn" },
+  // The four keys of the Orchestrator below the line (r2.s3.w2 to w4); the UI names them, the fake serves them.
+  { key: "authority.clear_acts", built_in: CLEAR_ACTS, applies: "next_turn", merge: "intersect" },
+  { key: "authority.rerun_checks_per_head", built_in: 1, applies: "next_turn" },
+  { key: "autopilot.wake", built_in: ["below"], applies: "next_turn" },
+  { key: "autopilot.wakes_per_hour", built_in: 6, applies: "next_turn" },
 ];
 
 interface FakeLayer {
@@ -441,6 +475,12 @@ export class FakeTransport implements Transport {
   readonly interruptArgs: SessionInterruptArgs[] = [];
   readonly endArgs: SessionEndArgs[] = [];
   readonly armArgs: DeviceArmArgs[] = [];
+  /** The arguments of `grantClear` and `grantRevoke`, in order, with the verb that took them. */
+  readonly grantArgs: Array<{ verb: "grant_clear" | "grant_revoke"; args: DeviceGrantArgs }> = [];
+  /** Every row of the fake's clear grants, live or ended. `requests` answers the live ones. */
+  grantRows: ClearGrant[] = [];
+  /** The OS `status` names; `null` leaves it out, as an older server does. */
+  os: string | null = "linux";
   /** The arguments of every `noticeAck`, in order. */
   readonly noticeAckArgs: NoticeAckArgs[] = [];
   readonly streams: OpenStream[] = [];
@@ -515,6 +555,7 @@ export class FakeTransport implements Transport {
       key_spki_sha256: "0".repeat(64),
       device: this.server?.device ?? null,
       ...(this.statusServer ? { server: this.statusServer } : {}),
+      ...(this.os !== null ? { os: this.os } : {}),
     };
   }
 
@@ -669,11 +710,13 @@ export class FakeTransport implements Transport {
     const rows = this.requestRows.filter(
       (r) => (args?.all === true || r.status === "open") && (!args?.run || r.run === args.run),
     );
+    const grants = this.grantRows.filter((g) => g.live).map((g) => ({ ...g }));
     return {
       schema_version: 1,
       open: rows.filter((r) => r.status === "open").length,
       requests: rows.map((r) => ({ ...r })),
       claim: this.claim,
+      ...(grants.length > 0 ? { grants } : {}),
     };
   }
 
@@ -718,6 +761,25 @@ export class FakeTransport implements Transport {
       this.issued.set(args.command_id, issued);
       return issued;
     }
+    if (subject.kind === "grant") {
+      const project = this.projects.find((p) => p.id === subject.project_id);
+      const rows = this.grantRows.filter((g) => g.project_id === subject.project_id);
+      const open = rows.find((g) => g.live);
+      const generation = subject.verb === "grant_revoke" ? (open?.generation ?? 0) : Math.max(0, ...rows.map((g) => g.generation)) + 1;
+      this.codeCounter += 1;
+      return {
+        schema_version: 1,
+        replayed: false,
+        code: `pfc1-${this.codeCounter.toString(16).padStart(32, "0")}`,
+        expires_at: "2026-11-10T10:02:00.000Z",
+        device: this.server?.device.id ?? "D-1",
+        generation: null,
+        holder: null,
+        subject: { request: subject.project_id, revision: 0, kind: subject.verb, run: "", unit: null, reason: "" },
+        grant: { project_id: subject.project_id, project_name: project?.name ?? subject.project_id, verb: subject.verb, generation },
+      };
+    }
+    if (subject.kind !== "request") throw new TransportError("refused", "the fake knows no such subject");
     const row = this.requestRows.find((r) => r.id === subject.request);
     if (!row) throw new TransportError("refused", `request ${subject.request} is unknown`);
     this.codeCounter += 1;
@@ -833,12 +895,17 @@ export class FakeTransport implements Transport {
       .filter((l) => this.applies(l.scope, project, agent))
       .sort((a, b) => FakeTransport.specificity(b.scope) - FakeTransport.specificity(a.scope));
     const winner = chain[0];
+    const intersect = def.merge === "intersect";
+    // `intersect`: every stored value on the chain cuts the built-in list, as the server's registry does.
+    const cut = intersect
+      ? chain.reduce((acc, l) => acc.filter((w) => (l.value as string[]).includes(w)), [...(def.built_in as string[])])
+      : null;
     return {
       key,
-      value: winner ? winner.value : def.built_in,
+      value: cut ?? (winner ? winner.value : def.built_in),
       from: winner ? winner.scope : { kind: "built_in", project_id: null, agent_id: null },
       built_in: def.built_in,
-      merge: "override",
+      merge: def.merge ?? "override",
       applies: def.applies,
       layers: chain.map((l) => ({ ...l })),
       masked: chain.slice(1).map((l) => ({ ...l })),
@@ -918,6 +985,39 @@ export class FakeTransport implements Transport {
       run_id: "run-1",
       project_id: "P-1",
     };
+  }
+
+  private holder(): string {
+    const d = this.server?.device;
+    return `device ${d?.id ?? "D-1"} (${d?.name ?? "MacBook"})`;
+  }
+
+  async grantClear(args: DeviceGrantArgs): Promise<GrantChanged> {
+    this.grantArgs.push({ verb: "grant_clear", args });
+    this.enter("grantClear");
+    const rows = this.grantRows.filter((g) => g.project_id === args.project_id);
+    const grant = clearGrant(args.project_id, {
+      generation: Math.max(0, ...rows.map((g) => g.generation)) + 1,
+      granted_by: this.holder(),
+      granted_at: "2026-11-28T10:00:00.000Z",
+    });
+    this.grantRows.push(grant);
+    return { schema_version: 1, replayed: false, grant };
+  }
+
+  async grantRevoke(args: DeviceGrantArgs): Promise<GrantChanged> {
+    this.grantArgs.push({ verb: "grant_revoke", args });
+    this.enter("grantRevoke");
+    const at = this.grantRows.findIndex((g) => g.project_id === args.project_id && g.live);
+    if (at < 0) throw new TransportError("refused", `project ${args.project_id} holds no clear grant`, "subject_moved");
+    const grant: ClearGrant = {
+      ...(this.grantRows[at] as ClearGrant),
+      live: false,
+      revoked_by: this.holder(),
+      revoked_at: "2026-11-28T11:00:00.000Z",
+    };
+    this.grantRows[at] = grant;
+    return { schema_version: 1, replayed: false, grant };
   }
 
   async noticeAck(args: NoticeAckArgs): Promise<NoticeAcked> {

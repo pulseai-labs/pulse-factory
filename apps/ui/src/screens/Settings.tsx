@@ -65,6 +65,62 @@ export function appliesLine(record: Pick<SettingRecord, "key" | "applies">): str
   return record.key.startsWith("notify.") ? "Applies to the next notice" : APPLIES[record.applies];
 }
 
+// ---- the Orchestrator's four keys and the chat cap's sentence (r2.s3.w5; 13f) ----
+
+/** The four keys of "The Orchestrator, below the line", in the order 13f draws them. */
+const ORCHESTRATOR_KEYS = [
+  "authority.clear_acts",
+  "authority.rerun_checks_per_head",
+  "autopilot.wake",
+  "autopilot.wakes_per_hour",
+] as const;
+
+/** The acts of the clear grant in Q9's order, each with its plain words. `close_stale` is named and refused. */
+const ACTS: ReadonlyArray<{ act: string; words: string }> = [
+  { act: "clear", words: "Start the stalled seat again" },
+  { act: "resume", words: "Resume a lost seat" },
+  { act: "rerun_check", words: "Run the checks again" },
+  { act: "redispatch", words: "Send it back to a stage" },
+  { act: "resolve_conflict", words: "Send a seat to the conflict" },
+  { act: "close_stale", words: "Close a stale request" },
+];
+
+const BLOCK_TITLES: Record<string, string> = {
+  "authority.clear_acts": "Acts it may take",
+  "authority.rerun_checks_per_head": "Check reruns on one PR head",
+  "autopilot.wake": "A halt wakes the Orchestrator",
+  "autopilot.wakes_per_hour": "Wakes per hour",
+};
+
+const NUMBER_UNITS: Record<string, string> = {
+  "authority.rerun_checks_per_head": "rerun per head",
+  "autopilot.wakes_per_hour": "turns an hour",
+};
+
+/** The sentence under a block's title, or `null` for a key that has none. The numbers are the server's records. */
+function sentenceOf(record: SettingRecord): string | null {
+  const n = typeof record.value === "number" ? record.value : null;
+  switch (record.key) {
+    case "authority.clear_acts":
+      return "The Orchestrator may take these acts on halts below the line. close_stale is named but refused.";
+    case "authority.rerun_checks_per_head":
+      return n === null ? null : `The Orchestrator may run a PR’s checks again ${n === 1 ? "once" : `${n} times`} on the same head. Then the request waits for you.`;
+    case "autopilot.wake":
+      return "A halt below the line starts a turn of the Orchestrator. Set it to off and no halt does.";
+    case "autopilot.wakes_per_hour":
+      return n === null ? null : `At most ${n} halt-started ${n === 1 ? "turn" : "turns"} of the Orchestrator an hour. 0 means none.`;
+    case "chat.self_turn_cap":
+      if (n === null) return null;
+      return n === 0
+        ? "The cap is off (0). It does not stop the turns a halt starts: only autopilot.wakes_per_hour bounds them."
+        : `A chat can start up to ${n} ${n === 1 ? "turn" : "turns"} on its own, counting the turns a halt starts, until your next message in that chat. 0 turns the cap off; it does not stop those turns.`;
+    default:
+      return null;
+  }
+}
+
+const isOrchestratorKey = (key: string): boolean => (ORCHESTRATOR_KEYS as readonly string[]).includes(key);
+
 /** What a lost answer leaves to retry: the same call, with the command ID it already has. */
 type Retry = { op: "set"; value: SettingValue } | { op: "unset" };
 
@@ -94,6 +150,8 @@ function chainOf(ctx: Context, projects: ProjectRecord[] | null, list: SessionLi
 
 function ChainRow(props: { record: SettingRecord; links: Link[]; scopeLabel: string; here: boolean; canRemove: boolean; busy: boolean; onRemove(): void }) {
   const { record, links, scopeLabel, here, canRemove, busy, onRemove } = props;
+  // `authority.clear_acts` merges by `intersect`: a project or an agent can only narrow the list (call 18).
+  const narrows = record.merge === "intersect" ? " A project or an agent can only narrow the list." : "";
   const valueAt = (link: Link): SettingValue | null => {
     if (link.scope.kind === "built_in") return record.built_in;
     return record.layers.find((l) => sameScope(l.scope, link.scope))?.value ?? null;
@@ -137,7 +195,7 @@ function ChainRow(props: { record: SettingRecord; links: Link[]; scopeLabel: str
           </Button>
         ) : null}
       </div>
-      <p className="st-note">{note}</p>
+      <p className="st-note">{`${note}${narrows}`}</p>
       <p className="st-applies">{appliesLine(record)}</p>
     </>
   );
@@ -253,14 +311,81 @@ function PolicyBlock(props: {
     void act({ op: "set", value: [...record.value, pattern] });
   };
 
+  // The acts a wider scope allows: the built-in list cut by every stored row but this scope's own (call 18).
+  const widerRows = record.layers.filter((l) => !(l.scope.kind !== "built_in" && (l.scope.project_id ?? null) === ctx.project && (l.scope.agent_id ?? null) === ctx.agent));
+  const widerAllows = (name: string) =>
+    widerRows.every((l) => Array.isArray(l.value) && l.value.includes(name)) && Array.isArray(record.built_in) && record.built_in.includes(name);
+  /** An on chip writes this scope's list without its act; an off chip a wider scope allows writes it with the act. */
+  const toggleAct = (name: string, on: boolean) => {
+    if (!Array.isArray(record.value)) return;
+    const have = record.value;
+    // An empty list is a value of this key: it admits no act (`docs/contracts/cli.md`), so the last on chip writes it.
+    const next = ACTS.map((a) => a.act).filter((a) => (a === name ? !on : have.includes(a)));
+    void act({ op: "set", value: next });
+  };
+
+  const wakeWord = Array.isArray(record.value) ? record.value[0] : undefined;
   const isNumber = typeof record.built_in === "number";
   return (
     <div className="st-policy" role="group" aria-label={`Setting ${record.key}`}>
       <div className="st-policy-head">
-        <span className="st-policy-title">{titleOf(record.key)}</span>
+        <span className="st-policy-title">{BLOCK_TITLES[record.key] ?? titleOf(record.key)}</span>
         <span className="st-policy-key">{record.key}</span>
       </div>
-      {isNumber ? (
+      {sentenceOf(record) !== null ? <p className="st-sentence">{sentenceOf(record)}</p> : null}
+      {record.key === "authority.clear_acts" && Array.isArray(record.value) ? (
+        <div className="st-chips st-acts">
+          {ACTS.map(({ act: name, words }) => {
+            const refused = name === "close_stale";
+            const on = !refused && (record.value as string[]).includes(name);
+            if (refused) {
+              return (
+                <span key={name} className="st-chip st-chip-off" data-act={name} title="Named, and refused by the server">
+                  {words}
+                  <span className="st-chip-code">{name}</span>
+                  <span className="st-chip-note">· Not available</span>
+                </span>
+              );
+            }
+            return (
+              <span key={name} className={`st-chip${on ? "" : " st-chip-off"}`} data-act={name}>
+                {words}
+                <span className="st-chip-code">{name}</span>
+                <button
+                  type="button"
+                  className="st-chip-x"
+                  aria-label={`${on ? "Remove" : "Add"} ${words}`}
+                  title={on ? `Take ${words} off this list` : widerAllows(name) ? `Put ${words} on this list` : "A wider scope cut this act"}
+                  disabled={busy || (!on && !widerAllows(name))}
+                  onClick={() => toggleAct(name, on)}
+                >
+                  <Icon name={on ? "x" : "plus"} size={12} />
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      ) : record.key === "autopilot.wake" && Array.isArray(record.value) ? (
+        <div className="st-wake" role="group" aria-label="A halt wakes the Orchestrator">
+          {[
+            { word: "off", label: "Off" },
+            { word: "below", label: "Below the line" },
+          ].map(({ word, label }) => (
+            <button
+              key={word}
+              type="button"
+              className={`st-pill${wakeWord === word ? " st-pill-on" : ""}`}
+              aria-pressed={wakeWord === word}
+              disabled={busy}
+              onClick={() => {
+                if (wakeWord !== word) void act({ op: "set", value: [word] });
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : isNumber ? (
         <div className="st-stepper-row">
           <div className="st-stepper">
             <button type="button" className="st-step" aria-label="Fewer" disabled={busy} onClick={() => step(-1)}>
@@ -282,6 +407,7 @@ function PolicyBlock(props: {
               <Icon name="plus" size={15} />
             </button>
           </div>
+          {NUMBER_UNITS[record.key] !== undefined ? <span className="st-unit">{NUMBER_UNITS[record.key]}</span> : null}
         </div>
       ) : typeof record.value === "number" ? null : (
         <>
@@ -443,8 +569,10 @@ function ChatPolicies() {
         ? `every agent in ${projectName(ctx.project)}`
         : "the whole server";
   const links = chainOf(ctx, projects, list);
+  const orchestratorRows = ORCHESTRATOR_KEYS.map((k) => rows?.find((r) => r.key === k)).filter((r): r is SettingRecord => r !== undefined);
 
   return (
+    <>
     <section className="st-section" aria-labelledby="settings-chat-policies">
       <div className="st-section-head">
         <h3 id="settings-chat-policies" className="st-section-title">
@@ -510,9 +638,23 @@ function ChatPolicies() {
           <p className="st-empty">Reading the settings.</p>
         ) : null
       ) : (
-        rows.map((r) => <PolicyBlock key={r.key} record={r} ctx={ctx} links={links} scopeLabel={scopeLabel} onChanged={onChanged} />)
+        rows.filter((r) => !isOrchestratorKey(r.key)).map((r) => <PolicyBlock key={r.key} record={r} ctx={ctx} links={links} scopeLabel={scopeLabel} onChanged={onChanged} />)
       )}
     </section>
+    {ready && rows !== null && orchestratorRows.length > 0 ? (
+      <section className="st-section" aria-labelledby="settings-orchestrator">
+        <div className="st-section-head">
+          <h3 id="settings-orchestrator" className="st-section-title">
+            The Orchestrator, below the line
+          </h3>
+          <p className="st-lead">What it may do under a project’s grant, and how often a halt may wake it. The scope above applies to these rules too.</p>
+        </div>
+        {orchestratorRows.map((r) => (
+          <PolicyBlock key={r.key} record={r} ctx={ctx} links={links} scopeLabel={scopeLabel} onChanged={onChanged} />
+        ))}
+      </section>
+    ) : null}
+    </>
   );
 }
 
