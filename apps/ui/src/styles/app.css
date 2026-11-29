@@ -208,10 +208,11 @@ code { font-size: var(--text-sm); }
 .role-row { display: flex; align-items: center; gap: var(--space-2-5); padding: 7px 9px; border-radius: var(--radius-md); background: var(--bg-elevated); }
 .role-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--weight-medium) var(--text-ui)/var(--leading-snug) var(--font-sans); }
 .role-model { color: var(--text-tertiary); font: var(--weight-regular) var(--text-meta)/var(--leading-snug) var(--font-sans); }
-.start-foot { display: flex; flex-direction: column; gap: var(--space-2-5); padding: var(--space-3) var(--space-4) var(--space-4); border-top: var(--hairline); }
-.start-note { margin: 0; color: var(--text-tertiary); font: var(--weight-regular) var(--text-sm)/var(--leading-snug) var(--font-sans); }
-.start-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.start-actions .ui-btn { margin-left: auto; }
+/* The foot (13e, r2.s3 UI-fidelity patch): the note at the left of the buttons' row, on the surface ground. */
+.start-foot { display: flex; flex-direction: column; gap: var(--space-2-5); padding: var(--space-3) var(--space-4); border-top: var(--hairline); background: var(--bg-surface); }
+.start-foot-row { display: flex; align-items: center; gap: var(--space-2-5); }
+.start-note { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--text-secondary); font: var(--weight-regular) var(--text-ui)/var(--leading-snug) var(--font-sans); }
+.start-actions { flex: none; display: flex; align-items: center; gap: var(--space-2-5); }
 .start-outcome { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding: var(--space-2-5) var(--space-3); border-radius: var(--radius-md); background: var(--mint-tint); color: var(--text-secondary); font: var(--font-ui); }
 .start-outcome strong { color: var(--text-primary); }
 .start-started { display: flex; align-items: center; gap: var(--space-2-5); padding: var(--space-3) var(--space-4); border-top: var(--hairline); background: var(--mint-tint); }

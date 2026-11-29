@@ -172,15 +172,21 @@ export function GrantLine(props: { project: { id: string; name: string } }) {
         <div className="grant-open" id={bodyId}>
           <span className="grant-open-text">{GRANT_ALLOWS}</span>
           <BoundBox projectId={project.id} values />
+          {os !== null && os !== "linux" ? (
+            // 13h: a box with the ↻ icon, between the bound and the closing line, as the not-connected state draws it.
+            <div className="grant-state grant-state-down grant-open-os" data-testid="grant-open-os">
+              <span className="grant-state-icon">
+                <Icon name="refresh" size={14} />
+              </span>
+              <span className="grant-state-text">
+                {`This server runs ${osName(os)}. You can give the grant, but the Orchestrator settles nothing here yet.`}
+              </span>
+            </div>
+          ) : null}
           <span className="grant-open-note">
             A halted run takes no act of the Orchestrator. Giving or ending the grant asks this Mac for a confirm code, as an
             answer does.
           </span>
-          {os !== null && os !== "linux" ? (
-            <span className="grant-open-note grant-open-os">
-              {`This server runs ${osName(os)}. You can give the grant, but the Orchestrator settles nothing here yet.`}
-            </span>
-          ) : null}
         </div>
       ) : null}
       {dialog ? (

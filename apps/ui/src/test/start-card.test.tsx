@@ -267,6 +267,18 @@ describe("a start card (11c)", () => {
     expect(screen.queryByTestId("start-outcome")).toBeNull();
   });
 
+  // Gap 4 of the r2.s3 gap walk (13e): "Nothing launches until you start it." is at the left of the buttons' row, not on a
+  // line of its own above it.
+  it("puts the note at the left of the buttons' row", async () => {
+    await bootChat(seeded(), "S-1", [card()]);
+    const foot = screen.getByTestId("start-card").querySelector(".start-foot") as HTMLElement;
+    const row = within(foot).getByText("Nothing launches until you start it.").parentElement as HTMLElement;
+    expect(row.classList.contains("start-foot-row")).toBe(true);
+    expect(within(row).getByTestId("start-workflow")).toBeTruthy();
+    expect(within(row).getByText("CLI")).toBeTruthy();
+    expect(row.firstElementChild?.textContent).toBe("Nothing launches until you start it.");
+  });
+
   it("names the device by its ID when the result is another device's", async () => {
     await bootChat(seeded(), "S-1", [card(), result(2, 1, { device: "D-7" })]);
     expect(screen.getByTestId("start-outcome").textContent).toContain("D-7 · ");

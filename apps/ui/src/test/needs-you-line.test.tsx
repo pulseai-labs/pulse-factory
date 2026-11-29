@@ -129,6 +129,24 @@ describe("the line row of a card", () => {
     expect(screen.getByTestId("line-row").textContent).toContain("Only you can settle this. It waits for you.");
   });
 
+  // Gap 8 of the r2.s3 gap walk (13b): on the merge approval card the row sits in the facts block, under the ID chips and
+  // before the branches and Approve the merge, not at the card's bottom.
+  it("puts the row of a merge card in its facts block, before the branches", () => {
+    const merge = mergeAck("R-3", { line: "above" });
+    const { card } = draw(merge, {}, decisionBlock({ cause: "merge_waits_ack", options: [{ id: "approve", label: "Approve merge", detail: "Merges the PR.", effect: { verb: "ack" }, by: "controller" }] }));
+    const row = card.getByTestId("line-row");
+    const from = card.getByTestId("merge-from");
+    const approve = card.getByRole("button", { name: "Approve merge" });
+    expect(row.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row.previousElementSibling?.textContent).toContain("project");
+    document.body.innerHTML = "";
+    const oldMerge = mergeAck("R-5", { line: "above" });
+    render(<RequestCard request={oldMerge} env={cardEnv({ detail: detailOf(oldMerge, undefined, {}) })} />);
+    const oldRow = screen.getByTestId("line-row");
+    expect(oldRow.compareDocumentPosition(screen.getByTestId("merge-from")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("leaves every button of a card below the line enabled and pressing, with a live grant", () => {
     const onAct = vi.fn();
     const decision = decisionBlock({

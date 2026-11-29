@@ -47,6 +47,8 @@
 .grant-state-refused { border: 1px solid var(--red-border); background: var(--red-tint); color: var(--red-300); }
 .grant-state-refused b { font-weight: var(--weight-semibold); }
 .grant-state-down { border: 1px solid var(--border-default); background: var(--bg-inset); color: var(--text-secondary); }
+/* The macOS line of the open block (13h): the not-connected box, in the block's flow (its gap spaces it). */
+.grant-open .grant-open-os { margin-top: 0; }
 
 /* ---- The Give dialog (13i): a modal over the dimmed page, 440 px wide ---- */
 .grant-overlay { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: var(--space-5); box-sizing: border-box; background: var(--bg-overlay); }

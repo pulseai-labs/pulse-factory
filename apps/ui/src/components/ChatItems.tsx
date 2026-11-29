@@ -394,6 +394,27 @@ function listedBy(it: ChatItemRecord): string[] {
   return it.body.kind === "notice" && it.body.code === "wake" ? wakeRequests(parseWake(it.body.text)) : [];
 }
 
+/** The request a notice of a request names (`request_opened`, `request_revised`, `request_closed`): the ID of the
+ * closing `Read it: pulse-factory show <R-n>` the controller writes (`notice_line`). `null` for any other item. */
+export function noticeRequest(it: ChatItemRecord): string | null {
+  if (it.body.kind !== "notice" || !it.body.code.startsWith("request_")) return null;
+  return /pulse-factory show (R-\d+)\s*$/.exec(it.body.text)?.[1] ?? null;
+}
+
+/**
+ * The items the chat draws (13g; gap 7 of the r2.s3 gap walk): a notice of a request that a wake block of this chat lists
+ * is left out, opened, revised or closed, since the block already carries that request and the turn's settled row says
+ * how it ended. A notice of any other request stays, as its own line.
+ */
+export function drawnItems(items: ChatItemRecord[]): ChatItemRecord[] {
+  const carried = new Set(items.flatMap(listedBy));
+  if (carried.size === 0) return items;
+  return items.filter((it) => {
+    const request = noticeRequest(it);
+    return request === null || !carried.has(request);
+  });
+}
+
 /**
  * The requests that this session settled and that the wake before a turn (or a wake inside it) lists: one row each under its reply.
  * A request another session settled, a request not settled, and one that the requests state does not hold have no row.
@@ -426,7 +447,8 @@ export function Messages(props: {
   sessionId: string;
   projectName: string;
 }) {
-  const { items, delta, running, readOnly, onAnswer, agentId, agentName, working, sessionId, projectName } = props;
+  const { items: all, delta, running, readOnly, onAnswer, agentId, agentName, working, sessionId, projectName } = props;
+  const items = drawnItems(all);
   const { state: requestsState } = useRequests();
   const bySeq = new Map(items.map((i) => [i.seq, i]));
   const answers = new Map<number, ChatItemRecord>();

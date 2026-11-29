@@ -218,3 +218,45 @@ describe("the settled rows under the reply (13g)", () => {
     expect(log().getAllByRole("listitem", { name: "Settled R-21" })).toHaveLength(1);
   });
 });
+
+// Gap 7 of the r2.s3 gap walk (13g): the chat drew the controller's notices of the woken request as plain lines around the
+// wake block ("The seat of unit … (request R-22, …) Read it: pulse-factory show R-22", "Request R-22 closed: …"). The block
+// already carries that request, so those notices are left out; a notice of a request no block lists keeps its line.
+describe("the notices of a request a wake block carries (13g)", () => {
+  const notice = (seq: number, code: string, request: string, said: string) =>
+    itemFrame(seq, { kind: "notice", code, text: `${said} (request ${request}, run r-1, unit w1, stage implement) Read it: pulse-factory show ${request}` });
+
+  it("draws no line for the opened and closed notices of a request the wake block lists", async () => {
+    const text = wakeText([{ request: "R-22", summary: "The seat of unit w1 is gone." }]);
+    await bootChat(seeded({ sessions: [alpha()] }), "S-1", [
+      notice(1, "request_opened", "R-22", "The seat of unit w1 is gone: its process ended at stage implement (attempt 1)."),
+      wake(2, text),
+      itemFrame(3, { kind: "assistant_text", text: "I settled R-22 with resume." }),
+      notice(4, "request_closed", "R-22", "Request R-22 closed: answered."),
+      itemFrame(5, done()),
+    ]);
+    expect(log().getByRole("article", { name: "Notice from the controller" })).toBeTruthy();
+    expect(log().queryByRole("article", { name: "Notice" })).toBeNull();
+    expect(log().queryByText(/Read it: pulse-factory show R-22/)).toBeNull();
+  });
+
+  it("keeps the line of a notice of a request that no wake block lists", async () => {
+    const text = wakeText([{ request: "R-22", summary: "The seat of unit w1 is gone." }]);
+    await bootChat(seeded({ sessions: [alpha()] }), "S-1", [
+      wake(1, text),
+      itemFrame(2, done()),
+      notice(3, "request_opened", "R-23", "Unit w1 stopped at stage implement and wrote a stop file."),
+    ]);
+    const lines = log().getAllByRole("article", { name: "Notice" });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.textContent).toContain("pulse-factory show R-23");
+  });
+
+  it("keeps every notice line in a chat with no wake block", async () => {
+    await bootChat(seeded({ sessions: [alpha()] }), "S-1", [
+      notice(1, "request_opened", "R-22", "The seat of unit w1 is gone."),
+      notice(2, "request_closed", "R-22", "Request R-22 closed: answered."),
+    ]);
+    expect(log().getAllByRole("article", { name: "Notice" })).toHaveLength(2);
+  });
+});

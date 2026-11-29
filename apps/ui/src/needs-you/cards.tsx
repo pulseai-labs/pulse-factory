@@ -208,6 +208,8 @@ function MergeCard(props: { request: RequestSummary; env: CardEnv }) {
         </div>
         <p className="ny-question ny-question-merge">{base !== null ? `Merge ${from} into ${base}?` : `Merge ${from}?`}</p>
         <Quiet request={request} env={env} />
+        {/* 13b: the line row sits in the facts block, before the branches, as on the other cards. */}
+        <LineRow request={request} env={env} />
         <div className="ny-fromto">
           <span className="ny-line" aria-hidden="true" />
           <div className="ny-row">
@@ -239,7 +241,6 @@ function MergeCard(props: { request: RequestSummary; env: CardEnv }) {
             <span className="ny-holding-what">{request.blocks.join(", ")}</span>
           </div>
         ) : null}
-        <LineRow request={request} env={env} />
         <BodyError env={env} />
       </div>
       {request.verbs.includes("ack") && !closed ? (
@@ -795,6 +796,8 @@ function BlockMergeCard(props: { request: RequestSummary; decision: Decision; en
           {decision.summary}
         </p>
         <IdChips decision={decision} projectName={names.project} />
+        {/* 13b: the line row sits in the facts block, under the IDs, as on the other cards. */}
+        <LineRow request={request} env={env} />
         <div className="ny-merge-grid">
           <div className="ny-merge-left">
             <div className="ny-fromto">
@@ -857,7 +860,6 @@ function BlockMergeCard(props: { request: RequestSummary; decision: Decision; en
             </div>
           ) : null}
         </div>
-        <LineRow request={request} env={env} />
         <BodyError env={env} />
       </div>
       {!closed && env.line !== undefined ? (
