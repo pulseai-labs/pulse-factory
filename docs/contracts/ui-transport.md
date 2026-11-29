@@ -713,14 +713,18 @@ optional wire fields (`RequestSettled.result`, `ApiStatus.os`); it adds no Tauri
   `command_id`); a refusal shows "<server> refused it." with its line and Try again, and `subject_moved` reads
   `requests` once and offers no Try again. The confirm code is fetched and spent with nothing on screen.
 - **The wake bound** is read from `autopilot.wake`, `autopilot.wakes_per_hour` and `chat.self_turn_cap` when a
-  block, the dialog or the toggle opens. It does not follow a settings change made elsewhere while it is open.
+  block, the dialog or the toggle opens. It does not follow a settings change made elsewhere while it is open. The
+  start card puts the bound's sentences into the toggle's grey text (13e), with no box, and adds nothing while
+  the read runs.
 - **The line row** of a card says which side of the line the request is on (`line`), and, below the line, whether
   the Orchestrator was told (`woken_at`). **Done today** replaces "Answered today"; a request that the Orchestrator
   settled is a settled row ("Settled by the Orchestrator", the act in plain words from `settled`, its reason,
   "Below the line", the time, Details), with no act button. The `resume` words depend on `result`, which is left
   out while a re-attach is pending.
 - **The chat** draws a `notice` item of code `wake` as the controller's block, and, under the reply of the turn
-  that follows, a row for each request the block lists and this session settled.
+  that follows, a row for each request the block lists and this session settled. A `request_opened`,
+  `request_revised` or `request_closed` notice of a request that a wake block of the same chat lists draws no line:
+  the block carries that request. A notice of any other request keeps its line.
 - **Settings** has a section "The Orchestrator, below the line" for four keys, and a new sentence for
   `chat.self_turn_cap`.
 
