@@ -279,6 +279,8 @@ are open), with no call. The page's calls (W9) are:
 
 Nothing else: no focus handler, no second stream, and no timer but one: the notice batch's, which a notice
 frame starts and which fires once ("Notices and the notifier").
+Outside the page, a chat makes one `requests {all: true}` read when a wake block of it lists a request the
+requests state does not hold (r2.s3, "The chat"), and none for a request it has asked for once.
 
 **Options on the Needs you page (`r2.s11.w5`).** A request whose `show` answers a `decision` draws one button
 for each option the card may offer (an `answer` option only when the block's `takes_text` is true and the
@@ -723,10 +725,13 @@ optional wire fields (`RequestSettled.result`, `ApiStatus.os`); it adds no Tauri
   out while a re-attach is pending.
 - **The chat** draws a `notice` item of code `wake` as the controller's block, and, under the reply of the turn
   that follows, a row for each request the block lists and this session settled. A `request_opened` or
-  `request_revised` notice of a request that a wake block of the same chat lists draws no line: the block carries
-  that request. Its `request_closed` notice draws none when this session settled it (the settled row says how it
-  ended), and keeps its line when the operator or another session closed it. A notice of any other request keeps
-  its line.
+  `request_revised` notice that comes before a wake block of the same chat listing its request draws no line: the
+  block carries that request. A `request_revised` notice after that block keeps its line, as the block shows the
+  older text and the settle path refuses a revised request as moved. A `request_closed` notice of a listed request
+  draws no line when this session settled it (the settled row says how it ended), and keeps its line when the
+  operator or another session closed it. A notice of any other request keeps its line. The stream's `requests`
+  frame lists only the open requests, so when a wake block lists a request the requests state does not hold, the
+  chat reads `requests {all: true}` once for it; the chat then draws the same whichever page opened first.
 - **Settings** has a section "The Orchestrator, below the line" for four keys, and a new sentence for
   `chat.self_turn_cap`.
 

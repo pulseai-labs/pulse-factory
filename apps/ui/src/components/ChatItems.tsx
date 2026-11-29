@@ -4,9 +4,10 @@
 // stays one `article` with its label and its `seq` in `data-seq`. Replies are set as React elements
 // (`markdown.tsx`), never as HTML. The answer items (and a start card's result) render inside their cards.
 import type { ChatItemBody, ChatItemRecord, QuestionRecord, RequestSummary, ToolTextRecord } from "@pulse-factory/api-client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { lowerWords, actWords } from "../needs-you/actWords";
 import { Column } from "../shell/Column";
+import { useConnection } from "../state/connection";
 import { useRequests } from "../state/requests";
 import { Avatar, Chip, Icon, agentLook } from "../ui";
 import { durationText, timeText } from "./chat-format";
@@ -402,19 +403,57 @@ export function noticeRequest(it: ChatItemRecord): string | null {
 }
 
 /**
- * The items the chat draws (13g; gap 7 of the r2.s3 gap walk). An opened or revised notice of a request that a wake block
- * of this chat lists is left out: the block carries that request. Its closed notice is left out only when `settledHere`
- * says this session settled it, since the settled row under the reply then says how it ended; a request the operator or
- * another session closed keeps its closed line. A notice of any other request stays, as its own line.
+ * The items the chat draws (13g; gap 7 of the r2.s3 gap walk). An opened or revised notice of a request is left out when it
+ * comes before a wake block of this chat that lists the request: the block carries it. A revised notice after that block
+ * stays, since the block shows the older text and the settle path refuses a revised request as moved. A closed notice of a
+ * listed request is left out only when `settledHere` says this session settled it, since the settled row under the reply
+ * then says how it ended; a request the operator or another session closed keeps its closed line. A notice of any other
+ * request stays, as its own line.
  */
 export function drawnItems(items: ChatItemRecord[], settledHere: (request: string) => boolean): ChatItemRecord[] {
-  const carried = new Set(items.flatMap(listedBy));
-  if (carried.size === 0) return items;
+  // The last wake block that lists each request, by seq.
+  const lastListed = new Map<string, number>();
+  for (const it of items) for (const id of listedBy(it)) lastListed.set(id, Math.max(lastListed.get(id) ?? it.seq, it.seq));
+  if (lastListed.size === 0) return items;
   return items.filter((it) => {
     const request = noticeRequest(it);
-    if (request === null || !carried.has(request)) return true;
-    return it.body.kind === "notice" && it.body.code === "request_closed" && !settledHere(request);
+    const listedAt = request === null ? undefined : lastListed.get(request);
+    if (request === null || listedAt === undefined || it.body.kind !== "notice") return true;
+    if (it.body.code === "request_closed") return !settledHere(request);
+    if (it.body.code === "request_opened" || it.body.code === "request_revised") return it.seq > listedAt;
+    return true;
   });
+}
+
+/**
+ * Reads `requests` (all of them) when a wake block of the chat lists a request that the requests state does not hold. The
+ * stream's `requests` frame lists only the open requests, so a request closed before this launch reaches the state only
+ * through a read; Needs you reads it when it opens. Without this, a chat opened first drew the closed line of a request
+ * its session settled and no settled row (gap 7 and N3 of PR #98's Mac walk). A request is asked for once: one that the
+ * read does not return (for example one the server no longer holds) is not asked for again.
+ */
+function useWokenRequests(items: ChatItemRecord[], byId: Record<string, RequestSummary>): void {
+  const { call } = useConnection();
+  const { apply } = useRequests();
+  const asked = useRef(new Set<string>());
+  const missing = [...new Set(items.flatMap(listedBy))].filter((id) => byId[id] === undefined && !asked.current.has(id));
+  const key = missing.join(",");
+  useEffect(() => {
+    if (key === "") return;
+    for (const id of key.split(",")) asked.current.add(id);
+    let live = true;
+    void (async () => {
+      try {
+        const list = await call((t) => t.requests({ all: true }));
+        if (live) apply({ type: "read", list });
+      } catch {
+        // A disconnect shows the 3c banner; the chat keeps the lines it has.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [key, call, apply]);
 }
 
 /**
@@ -451,6 +490,7 @@ export function Messages(props: {
 }) {
   const { items: all, delta, running, readOnly, onAnswer, agentId, agentName, working, sessionId, projectName } = props;
   const { state: requestsState } = useRequests();
+  useWokenRequests(all, requestsState.byId);
   const items = drawnItems(all, (id) => requestsState.byId[id]?.settled?.session === sessionId);
   const bySeq = new Map(items.map((i) => [i.seq, i]));
   const answers = new Map<number, ChatItemRecord>();
