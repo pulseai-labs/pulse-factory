@@ -429,30 +429,36 @@ export function drawnItems(items: ChatItemRecord[], settledHere: (request: strin
  * Reads `requests` (all of them) when a wake block of the chat lists a request that the requests state does not hold. The
  * stream's `requests` frame lists only the open requests, so a request closed before this launch reaches the state only
  * through a read; Needs you reads it when it opens. Without this, a chat opened first drew the closed line of a request
- * its session settled and no settled row (gap 7 and N3 of PR #98's Mac walk). A request is asked for once: one that the
- * read does not return (for example one the server no longer holds) is not asked for again.
+ * its session settled and no settled row (gap 7 and N3 of PR #98's Mac walk). A request is asked for once per open chat:
+ * one that the read does not return (for example one the server no longer holds) is not asked for again, and a read that
+ * fails is not repeated.
  */
 function useWokenRequests(items: ChatItemRecord[], byId: Record<string, RequestSummary>): void {
   const { call } = useConnection();
   const { apply } = useRequests();
   const asked = useRef(new Set<string>());
+  // Only an unmount drops a read's answer. The `key` below goes empty on the render after a read starts (its IDs are now
+  // asked), so a cleanup tied to `key` would throw away every answer that a frame or a delta re-rendered the chat before.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const missing = [...new Set(items.flatMap(listedBy))].filter((id) => byId[id] === undefined && !asked.current.has(id));
   const key = missing.join(",");
   useEffect(() => {
     if (key === "") return;
     for (const id of key.split(",")) asked.current.add(id);
-    let live = true;
     void (async () => {
       try {
         const list = await call((t) => t.requests({ all: true }));
-        if (live) apply({ type: "read", list });
+        if (mounted.current) apply({ type: "read", list });
       } catch {
         // A disconnect shows the 3c banner; the chat keeps the lines it has.
       }
     })();
-    return () => {
-      live = false;
-    };
   }, [key, call, apply]);
 }
 

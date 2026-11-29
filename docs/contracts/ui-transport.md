@@ -280,7 +280,8 @@ are open), with no call. The page's calls (W9) are:
 Nothing else: no focus handler, no second stream, and no timer but one: the notice batch's, which a notice
 frame starts and which fires once ("Notices and the notifier").
 Outside the page, a chat makes one `requests {all: true}` read when a wake block of it lists a request the
-requests state does not hold (r2.s3, "The chat"), and none for a request it has asked for once.
+requests state does not hold (r2.s3, "The chat"). It asks for each request once per open chat, and a read that
+fails is not repeated; a chat opened again asks once more for a request the state still lacks.
 
 **Options on the Needs you page (`r2.s11.w5`).** A request whose `show` answers a `decision` draws one button
 for each option the card may offer (an `answer` option only when the block's `takes_text` is true and the
@@ -731,7 +732,8 @@ optional wire fields (`RequestSettled.result`, `ApiStatus.os`); it adds no Tauri
   draws no line when this session settled it (the settled row says how it ended), and keeps its line when the
   operator or another session closed it. A notice of any other request keeps its line. The stream's `requests`
   frame lists only the open requests, so when a wake block lists a request the requests state does not hold, the
-  chat reads `requests {all: true}` once for it; the chat then draws the same whichever page opened first.
+  chat reads `requests {all: true}` once for it per open chat; the chat then draws the same whichever page opened
+  first. A read that fails is not repeated by that chat: Needs you's read, or a `request` frame, fills the state later.
 - **Settings** has a section "The Orchestrator, below the line" for four keys, and a new sentence for
   `chat.self_turn_cap`.
 

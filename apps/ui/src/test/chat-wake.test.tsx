@@ -298,6 +298,77 @@ describe("the notices of a request a wake block carries (13g)", () => {
     expect(fake.requestsArgs).toEqual([{ all: true }]);
   });
 
+  /** The chat of a fresh launch that opens it first: R-22's notices, the wake block, the reply and its result. */
+  const settledChat = () => {
+    const text = wakeText([{ request: "R-22", summary: "The seat of unit w1 is gone." }]);
+    return [
+      notice(1, "request_opened", "R-22", "The seat of unit w1 is gone."),
+      wake(2, text),
+      itemFrame(3, { kind: "assistant_text", text: "I settled R-22 with resume." }),
+      notice(4, "request_closed", "R-22", "Request R-22 closed: answered."),
+      itemFrame(5, done()),
+    ];
+  };
+
+  it("applies the read's answer when frames re-render the chat before it answers (PR #98 round 2, C6)", async () => {
+    const fake = seeded({ sessions: [alpha()] });
+    fake.seedRequests([settledBy("R-22", "S-1", {}, "resume")]);
+    // Hold the chat's `requests {all: true}` read open until the test lets it answer.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = fake.requests.bind(fake);
+    fake.requests = async (args) => {
+      const list = await read(args);
+      await held;
+      return list;
+    };
+    await bootChat(fake, "S-1", settledChat());
+    expect(fake.requestsArgs).toEqual([{ all: true }]);
+    // While the read waits: the stream's open-only snapshot, a frame of the turn and a delta re-render the chat.
+    await requests(fake);
+    await push(fake, itemFrame(6, { kind: "notice", code: "info", text: "Background task started." }));
+    await push(fake, frames.delta("S-1", "Looking at the next unit"));
+    expect(log().queryByRole("listitem", { name: "Settled R-22" })).toBeNull();
+    await act(async () => {
+      release();
+      await held;
+    });
+    expect(await log().findByRole("listitem", { name: "Settled R-22" })).toBeTruthy();
+    expect(log().queryByText(/Request R-22 closed/)).toBeNull();
+    expect(log().queryByText(/Read it: pulse-factory show R-22/)).toBeNull();
+    expect(fake.requestsArgs).toEqual([{ all: true }]);
+  });
+
+  it("asks once when the read fails, shows no error, and does not ask again (C7)", async () => {
+    const fake = seeded({ sessions: [alpha()] });
+    fake.seedRequests([settledBy("R-22", "S-1", {}, "resume")]);
+    fake.fail("requests", "server", "fake server", 1);
+    await bootChat(fake, "S-1", settledChat());
+    await requests(fake);
+    await push(fake, itemFrame(6, { kind: "notice", code: "info", text: "Background task started." }), frames.delta("S-1", "Looking"));
+    expect(fake.count("requests")).toBe(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/fake server/)).toBeNull();
+    // The chat keeps the lines it has: R-22's closed line, and no settled row.
+    expect(log().getByText(/Request R-22 closed: answered\./)).toBeTruthy();
+    expect(log().queryByRole("listitem", { name: "Settled R-22" })).toBeNull();
+  });
+
+  it("does not ask again for a request the read's answer leaves out (C7)", async () => {
+    const fake = seeded({ sessions: [alpha()] });
+    // The server no longer holds R-22: the read answers without it.
+    await bootChat(fake, "S-1", settledChat());
+    await requests(fake);
+    expect(fake.count("requests")).toBe(1);
+    // A later wake block lists R-22 again, and frames re-render the chat.
+    const again = wakeText([{ request: "R-22", summary: "The seat of unit w1 is gone." }]);
+    await push(fake, wake(6, again), itemFrame(7, done()), frames.delta("S-1", "Looking"));
+    expect(fake.count("requests")).toBe(1);
+    expect(log().getAllByRole("article", { name: "Notice from the controller" })).toHaveLength(2);
+  });
+
   it("keeps the line of a notice of a request that no wake block lists", async () => {
     const text = wakeText([{ request: "R-22", summary: "The seat of unit w1 is gone." }]);
     await bootChat(seeded({ sessions: [alpha()] }), "S-1", [
