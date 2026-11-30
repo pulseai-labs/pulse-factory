@@ -63,7 +63,7 @@ describe("tokens.css holds the canvas values", () => {
     const header = tokens.slice(0, tokens.indexOf("---- tokens/colors.css"));
     expect(header).toContain("r1.s5 snapshot");
     expect(header).toContain("2026-11-12");
-    expect(header).toContain("as first");
+    expect(header).toMatch(/as first\s+approved/);
   });
 });
 

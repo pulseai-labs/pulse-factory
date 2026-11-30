@@ -985,7 +985,7 @@ change. Where the text above says that the app declares no capability file, this
   pins moved to `tauri` 2.12.5 (2026-10-21), `tauri-build` 2.7.4 (2026-10-21), `@tauri-apps/api` 2.12.4
   (2026-10-14) and `@tauri-apps/cli` 2.12.4 (2026-10-21). Later moves return to the four-month bar. Only `cargo
   update` resolved `Cargo.lock`, and npm wrote `apps/package-lock.json`: no build on draco-desk compiles Tauri.
-- **The frames' pin and what this item rules.** The frames are the approved design frames. This item rules
+- **What this item rules.** This item rules
   these differences, and the walk counts none of them as a gap. (Approach 5) A seat's park file whose options send
   answers shows the typed answer ("Another answer" with Send), not the frame's note field: an act with an option
   carries no text of its own, so a note could not go with an answer option. (Approach 6) An option press makes the

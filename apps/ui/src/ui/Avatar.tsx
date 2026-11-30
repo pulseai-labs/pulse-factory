@@ -74,7 +74,7 @@ export const BUILT_IN_AGENTS = {
 
 export type BuiltInAgent = keyof typeof BUILT_IN_AGENTS;
 
-/** The 9a palette's names of the built-in agents' colours (agent-avatars.dc.html, `PALETTE` and the picks of 9a). */
+/** The 9a palette's names of the built-in agents' colours (the avatar design, `PALETTE` and the picks of 9a). */
 const PALETTE_ID: Record<BuiltInAgent, string> = {
   orchestrator: "violet",
   autopilot: "red",
@@ -82,7 +82,7 @@ const PALETTE_ID: Record<BuiltInAgent, string> = {
   plain: "gray",
 };
 
-/** agent-avatars.dc.html line 181. */
+/** the avatar design line 181. */
 function hash(text: string): number {
   let h = 0;
   for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) % 997;
@@ -90,7 +90,7 @@ function hash(text: string): number {
 }
 
 /**
- * The delay of the eye's loop, 9a's `dl` (agent-avatars.dc.html line 196): `-(hash(colour + head + size) % 60) / 10`
+ * The delay of the eye's loop, 9a's `dl` (the avatar design line 196): `-(hash(colour + head + size) % 60) / 10`
  * seconds, from 0 to -5.9 s. A custom agent's colour is its CSS colour.
  */
 function avatarDelay(colour: string, head: HeadId, size: AvatarSize): string {

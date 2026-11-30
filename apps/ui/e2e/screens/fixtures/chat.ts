@@ -88,7 +88,7 @@ const BODIES: Array<[body: ChatItemBody, at: string, answers?: number]> = [
       call_id: "call-0",
       tool: "Glob",
       input: input({ pattern: "canvas/**/*.html" }),
-      output: text("canvas/r1-screens.dc.html"),
+      output: text("design/screens.html"),
       is_error: false,
       finished: true,
     },

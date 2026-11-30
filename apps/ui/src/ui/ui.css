@@ -108,8 +108,8 @@
 .ui-avatar .av-pupil { fill: var(--gray-0); }
 .ui-avatar .av-glint { fill: var(--avatar-glint); opacity: 0.85; }
 .ui-avatar .av-badge { fill: var(--amber-400); stroke: var(--bg-app); stroke-width: 2; }
-/* The 9a motion (patch `fix/ui-canvas-motion`): the keyframes and the state rules of r1-screens.dc.html's style
-   block, which agent-avatars.dc.html writes for 9a too. The canvas's `.ey-eye` is `.av-eye`, its `.ey-iris` is
+/* The 9a motion (patch `fix/ui-canvas-motion`): the keyframes and the state rules of the screens design's style
+   block, which the avatar design writes for 9a too. The canvas's `.ey-eye` is `.av-eye`, its `.ey-iris` is
    `.av-iris-group`, its `st-<state>` is `data-state` and its `.lv.sm` is `.ui-avatar-sm`. `--avatar-delay` is 9a's
    `dl`, set by the component. The translations are in the 40 × 40 view box's units. */
 .ui-avatar .av-eye, .ui-avatar .av-iris-group { transform-box: fill-box; transform-origin: center; }
