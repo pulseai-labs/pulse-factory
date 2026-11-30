@@ -1,6 +1,6 @@
 // The agent avatar of the canvas's approved 9a, "Head with one eye": a coloured head of one of eight
 // shapes in a 40×40 box, with one eye in a dark socket. The geometry is ported from
-// docs/specs/r1/r1.s5-…/canvas/agent-avatars.dc.html: `rr` (line 153) and `BOTS` (the head bodies, lines
+// the approved avatar design's agent-avatars file: `rr` (line 153) and `BOTS` (the head bodies, lines
 // 155–164), `BOT_EYE` (the eye of each head, line 176), the `boteye` branch of `avatar()` (lines 198–203)
 // with its markup (the `isEye` block of the 9a template, line 60) and the picks of 9a (line 222).
 // `avatar.test.tsx` checks every head against that source.

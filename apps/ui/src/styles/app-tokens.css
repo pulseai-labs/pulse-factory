@@ -3,7 +3,7 @@
    the faces the app bundles, and the values the artboards use that no design-system token carries. Every
    value here has a name and a source, and app.css and ui.css use these names and the design-system
    tokens only: no raw colour, font size or radius appears in either. It is imported after tokens.css.
-   The artboard names below are the canvas's (docs/specs/r1/r1.s5-…/canvas/). */
+   The artboard names below are the approved design's. */
 :root {
   /* The faces. The app bundles them from @fontsource-variable, so the UI fetches nothing at run time
      (ADR-0013). They come first; the design system's own stack follows. (tokens/typography.css names

@@ -3,8 +3,8 @@
 // checks with the 9a motion: the avatar's CSS holds the canvas's keyframes and state rules, none at 16 px and
 // none under reduced motion.
 //
-// The expected values are copied from docs/specs/r1/r1.s5-…/canvas/agent-avatars.dc.html (the AI
-// workspace snapshot of the canvas's approved 9a): `rr` is line 153, `BOTS` lines 155–164, `BOT_EYE`
+// The expected values are copied from the approved avatar design (its agent-avatars file,
+// the approved 9a): `rr` is line 153, `BOTS` lines 155–164, `BOT_EYE`
 // line 176, the `boteye` branch of `avatar()` lines 198–203 (the geometry of the eye) and the
 // picks of 9a line 222 (the four built-in agents), with `PALETTE` at line 109. They are copied here as
 // the source writes them, so the component's literal paths are checked against the canvas's own
