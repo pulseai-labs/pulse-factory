@@ -63,6 +63,11 @@
 
 /* The Needs you page and the others read dim while the server cannot be reached (11i). */
 .app-down .main > * { opacity: 0.55; }
+/* 13h ("Ending · not connected"; walk N5 of PR #98): a grant line whose press waits for the server keeps its row and its
+   not-connected line at full strength, and only its control greys (`grant.css`). The rest of the page reads dim, as above. */
+.app-down .main > :has(.grant-line[data-press="down"]) { opacity: 1; }
+.app-down .main > :has(.grant-line[data-press="down"]) .column > :not(:has(.grant-line[data-press="down"])),
+.app-down .main > :has(.grant-line[data-press="down"]) .pj-block:has(.grant-line[data-press="down"]) > :not(.grant-line) { opacity: 0.55; }
 
 /* The side panels' frames (11a, 11b, 11e; patch `fix/ui-canvas-motion`): the canvas's wrapper of the sidebar and of
    the dock, `flex:none; display:flex; overflow:hidden; width:<open ? W : 0>; transition: width 280ms

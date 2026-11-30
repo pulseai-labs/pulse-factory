@@ -279,6 +279,9 @@ are open), with no call. The page's calls (W9) are:
 
 Nothing else: no focus handler, no second stream, and no timer but one: the notice batch's, which a notice
 frame starts and which fires once ("Notices and the notifier").
+Outside the page, a chat makes one `requests {all: true}` read when a wake block of it lists a request the
+requests state does not hold (r2.s3, "The chat"). It asks for each request once per open chat, and a read that
+fails is not repeated; a chat opened again asks once more for a request the state still lacks.
 
 **Options on the Needs you page (`r2.s11.w5`).** A request whose `show` answers a `decision` draws one button
 for each option the card may offer (an `answer` option only when the block's `takes_text` is true and the
@@ -713,14 +716,24 @@ optional wire fields (`RequestSettled.result`, `ApiStatus.os`); it adds no Tauri
   `command_id`); a refusal shows "<server> refused it." with its line and Try again, and `subject_moved` reads
   `requests` once and offers no Try again. The confirm code is fetched and spent with nothing on screen.
 - **The wake bound** is read from `autopilot.wake`, `autopilot.wakes_per_hour` and `chat.self_turn_cap` when a
-  block, the dialog or the toggle opens. It does not follow a settings change made elsewhere while it is open.
+  block, the dialog or the toggle opens. It does not follow a settings change made elsewhere while it is open. The
+  start card puts the bound's sentences into the toggle's grey text (13e), with no box, and adds nothing while
+  the read runs.
 - **The line row** of a card says which side of the line the request is on (`line`), and, below the line, whether
   the Orchestrator was told (`woken_at`). **Done today** replaces "Answered today"; a request that the Orchestrator
   settled is a settled row ("Settled by the Orchestrator", the act in plain words from `settled`, its reason,
   "Below the line", the time, Details), with no act button. The `resume` words depend on `result`, which is left
   out while a re-attach is pending.
 - **The chat** draws a `notice` item of code `wake` as the controller's block, and, under the reply of the turn
-  that follows, a row for each request the block lists and this session settled.
+  that follows, a row for each request the block lists and this session settled. A `request_opened` or
+  `request_revised` notice that comes before a wake block of the same chat listing its request draws no line: the
+  block carries that request. A `request_revised` notice after that block keeps its line, as the block shows the
+  older text and the settle path refuses a revised request as moved. A `request_closed` notice of a listed request
+  draws no line when this session settled it (the settled row says how it ended), and keeps its line when the
+  operator or another session closed it. A notice of any other request keeps its line. The stream's `requests`
+  frame lists only the open requests, so when a wake block lists a request the requests state does not hold, the
+  chat reads `requests {all: true}` once for it per open chat; the chat then draws the same whichever page opened
+  first. A read that fails is not repeated by that chat: Needs you's read, or a `request` frame, fills the state later.
 - **Settings** has a section "The Orchestrator, below the line" for four keys, and a new sentence for
   `chat.self_turn_cap`.
 

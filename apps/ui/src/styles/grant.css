@@ -47,6 +47,8 @@
 .grant-state-refused { border: 1px solid var(--red-border); background: var(--red-tint); color: var(--red-300); }
 .grant-state-refused b { font-weight: var(--weight-semibold); }
 .grant-state-down { border: 1px solid var(--border-default); background: var(--bg-inset); color: var(--text-secondary); }
+/* The macOS line of the open block (13h): the not-connected box, in the block's flow (its gap spaces it). */
+.grant-open .grant-open-os { margin-top: 0; }
 
 /* ---- The Give dialog (13i): a modal over the dimmed page, 440 px wide ---- */
 .grant-overlay { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: var(--space-5); box-sizing: border-box; background: var(--bg-overlay); }
@@ -75,6 +77,8 @@
 .grant-give { flex: none; display: inline-flex; align-items: center; gap: var(--space-1-5); height: var(--btn-h-sm); padding: 0 var(--space-2-5); border: 1px solid var(--border-default); border-radius: var(--radius-btn); background: var(--bg-elevated); color: var(--text-primary); font: var(--font-ui-label); white-space: nowrap; cursor: pointer; }
 .grant-give:hover:not(:disabled) { background: var(--bg-hover); }
 .grant-give:disabled { opacity: 0.45; cursor: default; }
+/* 13h: End the grant, off while its press waits for the server, keeps its red and greys as a whole. */
+.grant-row .ui-btn-danger:disabled { color: var(--neg); opacity: 0.45; }
 
 /* ---- The settled row of Done today (13c): its own card, a violet edge and the Orchestrator's head ---- */
 .grant-settled { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid color-mix(in srgb, var(--violet-400) 32%, transparent); border-radius: var(--radius-lg); background: linear-gradient(0deg, color-mix(in srgb, var(--violet-400) 5%, transparent), color-mix(in srgb, var(--violet-400) 5%, transparent)), var(--bg-surface); box-sizing: border-box; list-style: none; }
@@ -112,7 +116,7 @@
 .start-grant-box-on { border-color: var(--accent); background: var(--accent); }
 .start-grant-avatar { flex: none; display: inline-flex; }
 .start-grant-text { padding-left: 26px; font-size: var(--text-sm); line-height: 1.5; color: var(--text-tertiary); }
-.start-grant .grant-bound { margin-left: 26px; }
+.start-grant .grant-bound-fail { padding-left: 26px; }
 .start-grant-given { display: flex; align-items: center; gap: var(--space-2-5); padding: 0 var(--space-4) var(--space-3) 41px; background: var(--mint-tint); }
 .start-grant-given-title { font: var(--weight-medium) var(--text-base)/var(--leading-snug) var(--font-sans); }
 .start-grant-given-meta { font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1; color: var(--text-secondary); }

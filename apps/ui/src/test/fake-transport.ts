@@ -441,6 +441,8 @@ export class FakeTransport implements Transport {
   /** The arguments of `answer`, `clear` and `ack`, in order, with the verb that took them. */
   readonly actArgs: Array<{ verb: "answer" | "clear" | "ack"; args: DeviceAnswerArgs | DeviceClearArgs | DeviceAckArgs }> = [];
   readonly settingsGetArgs: Array<SettingsGetArgs | undefined> = [];
+  /** While set, every `settingsGet` waits for it before it answers: a read that is still running. */
+  settingsGate: Promise<void> | null = null;
   readonly settingsSetArgs: SettingsSetArgs[] = [];
   readonly settingsUnsetArgs: SettingsUnsetArgs[] = [];
   /** Every request the server holds, open or not. */
@@ -915,6 +917,7 @@ export class FakeTransport implements Transport {
   async settingsGet(args?: SettingsGetArgs): Promise<SettingsView> {
     this.settingsGetArgs.push(args);
     this.enter("settingsGet");
+    if (this.settingsGate !== null) await this.settingsGate;
     const project = args?.project_id ?? null;
     const agent = args?.agent_id ?? null;
     const keys = args?.key ? [args.key] : SETTING_DEFS.map((d) => d.key);

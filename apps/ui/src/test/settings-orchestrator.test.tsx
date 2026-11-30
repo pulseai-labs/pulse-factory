@@ -2,6 +2,8 @@
 // to 4 with their own words, the act chips, the two-button wake, and the new text of `chat.self_turn_cap`.
 import type { SettingScope } from "@pulse-factory/api-client";
 import { screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { boot, type User } from "./chat-helpers";
 import { FakeTransport, orchestrator, project } from "./fake-transport";
@@ -56,6 +58,32 @@ describe("authority.clear_acts", () => {
     expect(acts.getByText("· Not available")).toBeTruthy();
     expect(acts.getByText("A project or an agent can only narrow the list.", { exact: false })).toBeTruthy();
     expect(acts.queryByRole("button", { name: /close_stale|Close a stale request/ })).toBeNull();
+  });
+
+  // Gaps 9 and 10 of the r2.s3 gap walk (13f): an act chip has a sans label with its code name in mono, and the close_stale
+  // chip is dashed, with no ground. jsdom computes no style, so this reads the rules of settings.css that the chips match.
+  it("draws an act's label in sans with a mono code name, and close_stale as a dashed chip", async () => {
+    await open(seeded());
+    const refused = document.querySelector('[data-act="close_stale"]') as HTMLElement;
+    expect(refused.classList.contains("st-chip-refused")).toBe(true);
+    expect(refused.classList.contains("st-chip-off")).toBe(false);
+    const on = document.querySelector('[data-act="clear"]') as HTMLElement;
+    expect(on.closest(".st-acts")).not.toBeNull();
+    expect(on.querySelector(".st-chip-code")?.textContent).toBe("clear");
+
+    const css = readFileSync(join(__dirname, "..", "styles", "settings.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = (selector: string) => {
+      const m = new RegExp(`(^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css);
+      expect(m, `a rule for ${selector}`).not.toBeNull();
+      return m?.[2] ?? "";
+    };
+    expect(rule(".st-acts .st-chip")).toContain("font-family: var(--font-sans)");
+    expect(rule(".st-acts .st-chip-code")).toContain("var(--font-mono)");
+    expect(rule(".st-chip-note")).toContain("var(--font-sans)");
+    expect(rule(".st-acts .st-chip-refused")).toContain("border: 1px dashed var(--border-strong)");
+    expect(rule(".st-acts .st-chip-refused")).toContain("background: transparent");
+    // The deny list's chips (the commands) stay mono.
+    expect(rule(".st-chip")).toContain("font-family: var(--font-mono)");
   });
 
   it("writes this scope's value without the act when an on chip is pressed", async () => {

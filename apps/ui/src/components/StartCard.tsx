@@ -19,13 +19,17 @@ import { asTransportError, useConnection, useServerName } from "../state/connect
 import { useGrantAct, useGrants } from "../state/grants";
 import { Avatar, Button, Chip, Eyebrow, Icon, NotBuilt, agentLook, modelName, type IconName } from "../ui";
 import "../styles/grant.css";
-import { BoundBox } from "./BoundBox";
+import { BoundParagraph } from "./BoundBox";
 import { timeText } from "./chat-format";
 import { useCommandId } from "./command-id";
 import { clock } from "./format";
 import { GrantPressState, grantedFrom } from "./GrantLine";
 
 type Card = Extract<ChatItemBody, { kind: "start_card" }>;
+
+/** The toggle's grey text (13e), before and after the bound's sentences. */
+const GRANT_BEFORE = "It may then settle this run’s halts below the line, inside its launch count.";
+const GRANT_AFTER = "Start workflow gives it with the same press.";
 type Result = Extract<ChatItemBody, { kind: "start_result" }>;
 
 /** One tile of the Limits group: 11c's icon tile, the value, and the label. */
@@ -280,10 +284,12 @@ export function StartCard(props: {
             </span>
             <span id={labelId}>{`Also give the Orchestrator the grant for ${card.project_name}`}</span>
           </button>
-          <span className="start-grant-text">
-            It may then settle this run’s halts below the line, inside its launch count. Start workflow gives it with the same press.
-          </span>
-          {giveGrant ? <BoundBox projectId={card.project_id} /> : null}
+          {/* 13e: the bound is part of this grey text, read when the toggle turns on; no box, no label. */}
+          {giveGrant ? (
+            <BoundParagraph projectId={card.project_id} className="start-grant-text" before={GRANT_BEFORE} after={GRANT_AFTER} />
+          ) : (
+            <span className="start-grant-text">{`${GRANT_BEFORE} ${GRANT_AFTER}`}</span>
+          )}
         </div>
       ) : null}
 
@@ -308,7 +314,19 @@ export function StartCard(props: {
         </div>
       ) : (
         <div className="start-foot">
-          <p className="start-note">Nothing launches until you start it.</p>
+          {/* 13e: the note sits at the left of the buttons' row. */}
+          <div className="start-foot-row">
+            <p className="start-note">Nothing launches until you start it.</p>
+            <div className="start-actions">
+              <NotBuilt as="button" label="CLI" />
+              <NotBuilt as="button" label="Change something" />
+              {result !== null || readOnly ? null : (
+                <Button variant="primary" size="lg" icon="play" data-testid="start-workflow" disabled={busy || sent} onClick={() => void start()}>
+                  Start workflow
+                </Button>
+              )}
+            </div>
+          </div>
           {result !== null ? (
             <p className="start-outcome" role="status" data-testid="start-outcome">
               <strong>
@@ -322,15 +340,6 @@ export function StartCard(props: {
               <strong>Arming…</strong>
             </p>
           ) : null}
-          <div className="start-actions">
-            <NotBuilt as="button" label="CLI" />
-            <NotBuilt as="button" label="Change something" />
-            {result !== null || readOnly ? null : (
-              <Button variant="primary" size="lg" icon="play" data-testid="start-workflow" disabled={busy || sent} onClick={() => void start()}>
-                Start workflow
-              </Button>
-            )}
-          </div>
           {problem ? (
             <p className="problem-title" role="alert">
               {problem}

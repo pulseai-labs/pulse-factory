@@ -73,10 +73,47 @@ describe("the toggle on a start card (13e)", () => {
     const user = await open(fake);
     await user.click(toggle()!);
     expect(toggle()?.getAttribute("aria-checked")).toBe("true");
-    expect(await startCard().findByText("Turns it can start on its own")).toBeTruthy();
     expect(await startCard().findByText(/At most 4 such turns until your next message in that chat/)).toBeTruthy();
     expect(fake.count("settingsGet")).toBe(1);
     expect(fake.settingsGetArgs[0]).toEqual({ project_id: "P-1", agent_id: "orchestrator" });
+  });
+
+  // Gap 1 of the r2.s3 gap walk (13e): the bound is plain grey text inside the toggle's sentence, with no inset box, no
+  // "Turns it can start on its own" label and no "Reading the settings." while the read runs.
+  it("draws the bound as part of the toggle's grey text, with no box, no label and no reading line", async () => {
+    const fake = seeded();
+    let release = () => {};
+    fake.settingsGate = new Promise<void>((r) => {
+      release = r;
+    });
+    const user = await open(fake);
+    await user.click(toggle()!);
+    expect(startCard().queryByText("Reading the settings.")).toBeNull();
+    expect(startCard().queryByTestId("grant-bound")).toBeNull();
+    expect(startCard().getByText(/It may then settle this run’s halts below the line, inside its launch count\. Start workflow gives it with the same press\./)).toBeTruthy();
+    await act(async () => {
+      release();
+    });
+    const bound = await startCard().findByTestId("grant-bound-sentences");
+    const text = bound.closest(".start-grant-text");
+    expect(text).not.toBeNull();
+    expect(text?.textContent).toBe(
+      "It may then settle this run’s halts below the line, inside its launch count. A halt below the line can start a turn of the Orchestrator with no one present, and each turn spends tokens. At most 4 such turns until your next message in that chat, and at most 6 an hour. So at most 4 while you are away, and at most 144 a day if you keep writing. Start workflow gives it with the same press.",
+    );
+    expect(startCard().queryByText("Turns it can start on its own")).toBeNull();
+    expect(startCard().queryByTestId("grant-bound")).toBeNull();
+  });
+
+  it("a failed read shows its line under the text, with Retry now and no numbers", async () => {
+    const fake = seeded();
+    fake.fail("settingsGet", "server", "the store is down", 1);
+    const user = await open(fake);
+    await user.click(toggle()!);
+    expect(await startCard().findByText("The bound could not be read from the settings.")).toBeTruthy();
+    expect(startCard().queryByTestId("grant-bound-sentences")).toBeNull();
+    await user.click(startCard().getByRole("button", { name: "Retry now" }));
+    expect(await startCard().findByTestId("grant-bound-sentences")).toBeTruthy();
+    expect(fake.count("settingsGet")).toBe(2);
   });
 
   it("is absent when the project holds a live grant", async () => {

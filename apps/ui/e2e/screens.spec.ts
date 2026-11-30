@@ -486,10 +486,13 @@ test.describe("grant", () => {
     const log = page.getByRole("log", { name: "Messages" });
     await expect(log.getByText("Notice from the controller")).toBeVisible();
     await expect(log.getByText("Settled R-49: started the seat again")).toBeVisible();
+    // Gap 7: R-49's opened and closed notices draw no line (the block carries R-49, and S-2 settled it); R-50's keeps its line.
+    await expect(log.getByText(/pulse-factory show R-50/)).toBeVisible();
+    await expect(log.getByText(/pulse-factory show R-49/)).toHaveCount(0);
     await compare(page, "13g-chat-wake.png", log.getByText("Settled R-49: started the seat again"), log);
   });
 
-  test("13h-grant-states: the states of the grant line: collapsed, the three bounds, refused, not connected, Giving…, macOS", async ({ page }) => {
+  test("13h-grant-states: the states of the grant line: collapsed, the three bounds, refused, not connected, macOS, Giving…, Ending not connected", async ({ page }) => {
     showList(REQUEST_LIST);
     const shots: Buffer[] = [];
     const lines = async () => {
@@ -547,6 +550,16 @@ test.describe("grant", () => {
     await expect(lineOfProject(page, 1).getByText("Giving…")).toBeVisible();
     await settle(page);
     shots.push(await lineOfProject(page, 1).screenshot());
+
+    // 13h's "Ending · not connected": End the grant on a live grant while the server is out of reach on the ask, so nothing
+    // was sent (gap 12 of the r2.s3 gap walk: the shot drew only the Give form).
+    await allows.click();
+    await expect(lineOfProject(page, 0).locator(".grant-open")).toHaveCount(0);
+    overlay({ confirm_code: () => new Refused("unreachable", "cannot reach 100.90.203.21:7443") });
+    await lineOfProject(page, 0).getByRole("button", { name: "End the grant" }).click();
+    await expect(lineOfProject(page, 0).getByText(/Nothing was sent\. You can press again once it’s back\./)).toBeVisible();
+    await settle(page);
+    shots.push(await lineOfProject(page, 0).screenshot());
 
     await stack(page, "13h-grant-states.png", shots);
   });

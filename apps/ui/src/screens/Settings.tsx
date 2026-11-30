@@ -340,7 +340,7 @@ function PolicyBlock(props: {
             const on = !refused && (record.value as string[]).includes(name);
             if (refused) {
               return (
-                <span key={name} className="st-chip st-chip-off" data-act={name} title="Named, and refused by the server">
+                <span key={name} className="st-chip st-chip-refused" data-act={name} title="Named, and refused by the server">
                   {words}
                   <span className="st-chip-code">{name}</span>
                   <span className="st-chip-note">· Not available</span>

@@ -146,6 +146,23 @@ describe("the grant line (13d, 13h)", () => {
     ).toBeTruthy();
   });
 
+  // Gap 11 of the r2.s3 gap walk (13h): the macOS line is a box with the ↻ icon, between the bound and the closing line.
+  it("draws the OS line as a box with the refresh icon, between the bound and the closing line", async () => {
+    const mac = rig();
+    mac.os = "macos";
+    const user = await boot13(mac);
+    await user.click(block("alpha").getByRole("button", { name: /What it allows/ }));
+    const text = await block("alpha").findByText(/^This server runs macOS\./);
+    const box = text.closest('[data-testid="grant-open-os"]') as HTMLElement;
+    expect(box).not.toBeNull();
+    expect(box.classList.contains("grant-state-down")).toBe(true);
+    expect(box.querySelector('[data-icon="refresh"]')).not.toBeNull();
+    const bound = block("alpha").getByTestId("grant-bound");
+    const closing = block("alpha").getByText(/^A halted run takes no act of the Orchestrator\./);
+    expect(box.previousElementSibling).toBe(bound);
+    expect(box.nextElementSibling).toBe(closing);
+  });
+
   it("has no OS line on a linux server", async () => {
     const fake = rig();
     const user = await boot13(fake);
@@ -309,8 +326,11 @@ describe("the press behind Give the grant and End the grant", () => {
     const a = block("alpha");
     expect(await a.findByText("Not connected to draco-desk. Nothing was sent. You can press again once it’s back.")).toBeTruthy();
     expect(fake.count("grantClear")).toBe(0);
+    // 13h: the line marks its waiting press, which keeps its row out of the page's dim (`shell.css`).
+    expect(document.querySelector('.grant-line[data-press="down"]')).not.toBeNull();
     await user.click(a.getByRole("button", { name: "Retry now" }));
     expect(await a.findByRole("button", { name: "End the grant" })).toBeTruthy();
+    expect(document.querySelector('.grant-line[data-press="down"]')).toBeNull();
     expect(fake.confirmArgs).toHaveLength(2);
     expect(fake.confirmArgs[1]!.command_id).not.toBe(fake.confirmArgs[0]!.command_id);
   });
