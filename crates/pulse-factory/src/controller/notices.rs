@@ -1419,13 +1419,18 @@ impl Controller {
             .store
             .chat_sessions(project)
             .map_err(|e| format!("cannot read the chat sessions of {project}: {e}"))?;
+        // A session's end is timed by the real clock, and the notice clock never runs behind it:
+        // a session that ended more than an hour ago by the real clock holds no wake item of the
+        // notice clock's last hour.
+        let ended_cutoff = SystemTime::now()
+            .checked_sub(WAKE_HOUR)
+            .unwrap_or(SystemTime::UNIX_EPOCH);
         let mut hour = 0u64;
         for s in sessions.iter().filter(|s| s.agent_id == ORCHESTRATOR_AGENT) {
-            // A session that ended more than an hour ago holds no wake of the last hour.
             if s.ended_at
                 .as_deref()
                 .and_then(time_of)
-                .is_some_and(|ended| ended < cutoff)
+                .is_some_and(|ended| ended < ended_cutoff)
             {
                 continue;
             }
@@ -1790,7 +1795,11 @@ impl Controller {
             code: WAKE_CODE.to_string(),
             text: block.clone(),
         };
-        let seq = match self.append_item(new_item(session, &body)) {
+        // The item is timed by the notice clock, the clock the hour's count reads it by
+        // (`requests.md`, "The counts"): an item timed by another clock is counted in the wrong hour.
+        let mut item = new_item(session, &body);
+        item.created_at = utc(watch.clock());
+        let seq = match self.append_item(item) {
             Ok(row) => row.seq,
             Err(why) => {
                 self.note_failure(&mut watch, &format!("wake item {session}"), &why);
