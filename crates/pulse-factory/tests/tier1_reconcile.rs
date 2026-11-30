@@ -54,7 +54,7 @@ fn a_controller_killed_and_started_again_finds_its_seat_survived() {
         .collect();
     assert_eq!(survived.len(), 1, "{survived:?}");
     assert!(survived[0].contains(&unit), "{}", survived[0]);
-    // One `attached` line for the launch and one for the rebind (SPINE.md Q4: one line per
+    // One `attached` line for the launch and one for the rebind (the spine's Q4: one line per
     // attach), both for this seat's unit, and no `refused` line.
     let attach: Vec<String> = rig
         .ledger_lines("host_attach")

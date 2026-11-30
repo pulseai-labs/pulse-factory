@@ -231,7 +231,7 @@ Both write the secrets file first. The `Launcher` trait has `start(spec)` (retur
 socket path, the host PID and the invocation ID), `state(unit)` (`Live`, `Gone` or `Unknown`),
 `stop(unit)` and `list(server)` (every host of a server that exists, for the orphan sweep).
 
-The names follow SPINE.md G9: the unit is `pf-host-<server>-<session>-<incarnation>` and the slice
+The names follow the spine's G9: the unit is `pf-host-<server>-<session>-<incarnation>` and the slice
 `pf-hosts-<server>.slice`. Server and session ids hold 1 to 64 characters of `A-Z a-z 0-9 - _ . :`
 and do not start with a dot; a name that would need escaping is refused. The incarnation is the
 digits after the last hyphen, so a session id may hold hyphens. A Unix socket path holds at most 107

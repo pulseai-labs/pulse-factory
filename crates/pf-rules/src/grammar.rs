@@ -1,4 +1,4 @@
-//! The grammar of the shell that `pf-rules` reads (ADR-0005, SPINE.md grill lock G11).
+//! The grammar of the shell that `pf-rules` reads (ADR-0005, the spine's grill lock G11).
 //!
 //! The parser reads a closed set of forms. A command line may reach the guards only when each part
 //! of it is one of the forms in [`ALLOWED`]. A form that is not in the list is denied as

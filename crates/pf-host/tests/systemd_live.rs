@@ -1,6 +1,6 @@
 //! AC-9, and the run CI's `systemd live` step and `scripts/check-hosts-systemd.sh` make with
 //! `--ignored`: a real transient systemd user unit per host. Every test is `#[ignore]`d and named
-//! `systemd_live_*`, because a seat inside `seat-fence` reaches no user manager (SPINE.md, the
+//! `systemd_live_*`, because a seat inside `seat-fence` reaches no user manager (the spine's
 //! measured fact; Q7). Without `--ignored` this file only has to compile.
 //!
 //! The units are named `pf-host-pfcheck-<session>-1`, in the slice `pf-hosts-pfcheck.slice`, and

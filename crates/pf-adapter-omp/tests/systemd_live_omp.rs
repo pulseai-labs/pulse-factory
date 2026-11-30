@@ -1,5 +1,5 @@
 //! AC-10 of `r2.s2.w4`, and the run that CI's `systemd live` step and `scripts/check-hosts-systemd.sh`
-//! make with `--ignored` (AC-20, AC-21; SPINE.md Q7, audit 13): an OMP seat in a session host under
+//! make with `--ignored` (AC-20, AC-21; the spine's Q7, audit 13): an OMP seat in a session host under
 //! the real systemd launcher. The adapter is tested alone, over the test host service
 //! (`common::hosts::TestHosts`) with `pf_host::launcher::Systemd`, and the stub `omp` stands for OMP:
 //! a controller-level OMP run needs a real forge (`LivePorts` builds OMP seats only with

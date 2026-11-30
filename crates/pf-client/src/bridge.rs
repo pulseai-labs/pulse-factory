@@ -1,6 +1,6 @@
 //! The bridge: the bridge protocol of `docs/contracts/ui-transport.md`, served on `127.0.0.1`.
 //!
-//! This is the `desktop-bridge` fake (`SPINE.md`, Fakes) with the real client behind it: it stands in
+//! This is the `desktop-bridge` fake (the spine's fakes list) with the real client behind it: it stands in
 //! for the Tauri shell's Rust side where the Mac app cannot run, such as headless Chromium on
 //! draco-desk. It is for `scripts/demo/ui-pair.sh` (d12) and tests only. The Mac app does not use it.
 //!

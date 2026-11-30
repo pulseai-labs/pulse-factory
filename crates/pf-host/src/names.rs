@@ -1,5 +1,5 @@
 //! Unit, slice and directory names. One function builds each, so a name round-trips to the session
-//! and the incarnation it came from (SPINE.md G9).
+//! and the incarnation it came from (the spine's G9).
 
 use std::path::{Path, PathBuf};
 

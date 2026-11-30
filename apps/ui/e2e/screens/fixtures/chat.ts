@@ -113,7 +113,7 @@ const BODIES: Array<[body: ChatItemBody, at: string, answers?: number]> = [
       kind: "tool_call",
       call_id: "call-1",
       tool: "Read",
-      input: input({ file_path: "docs/specs/r1/r1.s5/SPINE.md" }),
+      input: input({ file_path: "docs/specs/r1/r1.s5/BRIEF.md" }),
       output: text("# r1.s5: the MacBook app's screens match the approved canvas\n\nClass: bone. Release: r1."),
       is_error: false,
       finished: true,

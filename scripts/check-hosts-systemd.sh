@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The barrier check of the session host's real launcher (r2.s2.w1, r2.s2.w3, r2.s2.w4; SPINE.md Q7, audit 13).
+# The barrier check of the session host's real launcher (r2.s2.w1, r2.s2.w3, r2.s2.w4; the spine's Q7, audit 13).
 #
 # Run it OUTSIDE the seat fence, where a systemd user manager answers, with XDG_RUNTIME_DIR set.
 # A baton seat inside `seat-fence` reaches no user bus, so the seat skips the `systemd_live_*` tests

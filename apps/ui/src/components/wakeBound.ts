@@ -1,4 +1,4 @@
-// The text of the Orchestrator's wake bound (r2.s3.w5, steps 11 to 13; `SPINE.md` Q14, "The bound for each
+// The text of the Orchestrator's wake bound (r2.s3.w5, steps 11 to 13; the spine's Q14, "The bound for each
 // value"). A pure function of the three settings the bound rests on, read from `settings_get` and never a
 // constant: the grant line, the Give dialog and the start card's toggle all say it the same way. The text
 // never reads "at most 0 turns": a bound of 0 says that no halt starts a turn, and which key says so.
