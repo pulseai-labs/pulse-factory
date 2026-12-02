@@ -317,6 +317,39 @@ fn the_hour_holds_a_wake_by_the_items_time_and_a_clock_an_hour_on_frees_a_slot()
 }
 
 #[test]
+fn a_wake_after_the_clock_moves_an_hour_on_counts_in_that_hour_in_a_session_that_has_ended() {
+    // The notice clock moves an hour on before any wake: the hour's count reads the wake that
+    // follows by the same clock, so the bound of 1 holds the next one. The first wake's session
+    // ends and a new one starts: the ended session still holds the wake of this hour.
+    let w = world(&["u1", "u2"], Start::Running);
+    w.set("chat.self_turn_cap", "0");
+    w.set("autopilot.wakes_per_hour", "1");
+    w.grant();
+    w.live
+        .controller
+        .advance_notice_clock(Duration::from_secs(3601));
+    wake_one(&w, "u1");
+    cli_json(&w.live, &["session", "end", &w.session]);
+    let started = cli_json(&w.live, &["session", "start", "--project", &w.project]);
+    let fresh = started["session"]["id"].as_str().unwrap().to_string();
+    assert_ne!(fresh, w.session);
+    w.stall("u2");
+    let (second, _) = w.request("u2");
+    w.tick(6);
+    assert!(!w.is_woken(&second));
+    assert_eq!(
+        w.port.wake_sends().len(),
+        1,
+        "a wake went past the hour's bound"
+    );
+    assert!(w.wake_items_of(&fresh).is_empty());
+    let held = w.ledger("wake_held");
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(reason_of(&held[0]), "wakes_per_hour");
+    assert!(held[0].contains("hour=1/1"), "{}", held[0]);
+}
+
+#[test]
 fn with_the_cap_at_zero_wakes_run_up_to_the_hour_and_with_the_hour_at_zero_none_runs() {
     // Cap 0 is off: three wakes with no operator message, then the hour holds the fourth.
     let w = world(&["u1", "u2", "u3", "u4"], Start::Running);
