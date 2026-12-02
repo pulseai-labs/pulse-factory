@@ -148,7 +148,7 @@ this known limit, so the brief is the guard there.
 
 ## The grammar of the shell that `pf-rules` reads
 
-`pf-rules` reads a closed set of shell forms (ADR-0005, `SPINE.md` grill lock G11). A command line
+`pf-rules` reads a closed set of shell forms (ADR-0005, the spine's grill lock G11). A command line
 reaches the guards only when each part of it is a form in the first table. A form that is not listed
 is denied with the rule `unparsed-command`, and the reason names the form. So a shell form that
 nobody has seen yet fails closed with no new code. The list is `pf_rules::grammar::ALLOWED` in code,

@@ -5,7 +5,7 @@
 //! starts the child. A launch that fails deletes it too. No secret ever reaches an argument, a
 //! unit property or the environment of the host.
 //!
-//! **The detached launcher is a fake** (`host-launcher-detached`, SPINE.md Q6, audit 10). It exists
+//! **The detached launcher is a fake** (`host-launcher-detached`, the spine's Q6, audit 10). It exists
 //! for tests, for fenced seats and for a controller that runs as a plain process. It lacks:
 //! - **a cgroup of its own.** The host, the controller and the seats share one cgroup, so a
 //!   controller held by a group-kill unit (`KillMode=control-group`) takes its detached hosts down
@@ -19,7 +19,7 @@
 //! "ended, cause unknown".
 //!
 //! A failed `systemd-run` is an error naming its stderr. There is no fallback to the detached
-//! launcher (SPINE.md Q6): a fallback would hide the failure.
+//! launcher (the spine's Q6): a fallback would hide the failure.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;

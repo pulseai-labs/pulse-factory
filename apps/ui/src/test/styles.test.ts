@@ -59,10 +59,11 @@ describe("tokens.css holds the canvas values", () => {
     expect(token(tokens, name)).toBe(value.replace(/\s+/g, " "));
   });
 
-  it("the header names the r1.s5 snapshot and its pin beside the old one", () => {
+  it("the header names the r1.s5 snapshot and its date beside the first copy", () => {
     const header = tokens.slice(0, tokens.indexOf("---- tokens/colors.css"));
-    expect(header).toContain("1794491284-3f16");
-    expect(header).toContain("1794067039-9fa3");
+    expect(header).toContain("r1.s5 snapshot");
+    expect(header).toContain("2026-11-12");
+    expect(header).toMatch(/as first\s+approved/);
   });
 });
 

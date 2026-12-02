@@ -11,7 +11,7 @@ Two things implement the interface:
   token in the Keychain, makes the pinned TLS call and exposes the methods as Tauri commands with the
   names and shapes below. The chat stream reaches the webview on a Tauri `Channel`.
 - **The test bridge**, `pf-client-bridge` (`crates/pf-client`; `scripts/demo/ui-bridge/README.md`): the
-  `desktop-bridge` fake (`SPINE.md`, Fakes), now with the real pinned client behind it. It stands in
+  `desktop-bridge` fake (the spine's fakes list), now with the real pinned client behind it. It stands in
   for the Tauri shell's Rust side where the Mac app cannot run, such as headless Chromium on
   draco-desk. It is for `scripts/demo/ui-pair.sh` (d12) and tests only. The Mac app does not use it.
   It was a Node script until `r1.s2.w4`. After that item the fake covers only the Tauri `invoke` glue

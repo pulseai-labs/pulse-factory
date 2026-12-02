@@ -3,8 +3,8 @@
 // checks with the 9a motion: the avatar's CSS holds the canvas's keyframes and state rules, none at 16 px and
 // none under reduced motion.
 //
-// The expected values are copied from docs/specs/r1/r1.s5-…/canvas/agent-avatars.dc.html (the AI
-// workspace snapshot of the canvas's approved 9a): `rr` is line 153, `BOTS` lines 155–164, `BOT_EYE`
+// The expected values are copied from the approved avatar design (its agent-avatars file,
+// the approved 9a): `rr` is line 153, `BOTS` lines 155–164, `BOT_EYE`
 // line 176, the `boteye` branch of `avatar()` lines 198–203 (the geometry of the eye) and the
 // picks of 9a line 222 (the four built-in agents), with `PALETTE` at line 109. They are copied here as
 // the source writes them, so the component's literal paths are checked against the canvas's own
@@ -15,11 +15,11 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Avatar, BUILT_IN_AGENTS, HEADS, type HeadId } from "../ui";
 
-// agent-avatars.dc.html:153
+// the avatar design, line 153
 const rr = (x: number, y: number, w: number, h: number, r: number) =>
   "M" + (x + r) + " " + y + "h" + (w - 2 * r) + "a" + r + " " + r + " 0 0 1 " + r + " " + r + "v" + (h - 2 * r) + "a" + r + " " + r + " 0 0 1 " + -r + " " + r + "h" + -(w - 2 * r) + "a" + r + " " + r + " 0 0 1 " + -r + " " + -r + "v" + -(h - 2 * r) + "a" + r + " " + r + " 0 0 1 " + r + " " + -r + "Z";
 
-// agent-avatars.dc.html:155-164 (`v`, `light` and the visor are the 8a variant and are not drawn by 9a)
+// the avatar design, lines 155-164 (`v`, `light` and the visor are the 8a variant and are not drawn by 9a)
 const BOTS: Array<{ id: HeadId; body: string; ant?: true; ears?: string }> = [
   { id: "block", body: rr(5, 5, 30, 30, 8) },
   { id: "dome", body: "M5 35V20a15 15 0 0 1 30 0v15Z" },
@@ -31,13 +31,13 @@ const BOTS: Array<{ id: HeadId; body: string; ant?: true; ears?: string }> = [
   { id: "tall", body: rr(9, 3, 22, 34, 7) },
 ];
 
-// agent-avatars.dc.html:176
+// the avatar design, line 176
 const BOT_EYE: Record<HeadId, [number, number, number]> = {
   block: [20, 18, 7.5], dome: [20, 22, 7.5], capsule: [20, 17, 7.5], octa: [20, 19, 8],
   wide: [20, 21, 7], antenna: [20, 23, 7.5], ears: [20, 19, 7.5], tall: [20, 15, 7],
 };
 
-// agent-avatars.dc.html:222, the picks of 9a, with the colours of PALETTE (line 109): violet, red, mint, gray.
+// the avatar design, line 222, the picks of 9a, with the colours of PALETTE (line 109): violet, red, mint, gray.
 const PICKS: Array<[agent: "orchestrator" | "autopilot" | "research_partner" | "plain", colour: string, head: HeadId]> = [
   ["orchestrator", "var(--avatar-violet)", "antenna"],
   ["autopilot", "var(--avatar-red)", "dome"],
@@ -70,7 +70,7 @@ describe("the 9a heads", () => {
     if (bot.ears) expect(fills).toContain(bot.ears);
     const [ex, ey, er] = BOT_EYE[bot.id];
     const num = (selector: string, attr: string) => Number(svg.querySelector(selector)?.getAttribute(attr));
-    // The socket (agent-avatars.dc.html:199-201: sr = er + 2.2, ir = er * 0.56, pr = er * 0.27,
+    // The socket (the avatar design, lines 199-201: sr = er + 2.2, ir = er * 0.56, pr = er * 0.27,
     // the glint at ex + er * 0.2, ey - er * 0.22 with radius er * 0.11).
     expect(num(".av-socket", "cx")).toBe(ex);
     expect(num(".av-socket", "cy")).toBe(ey);
@@ -165,7 +165,7 @@ describe("the avatar's CSS", () => {
     expect(css.slice(start, end)).toContain(".ui-avatar");
   });
 
-  // r1-screens.dc.html, the style block at the top of the file; agent-avatars.dc.html lines 18-24 write the same
+  // the screens design, the style block at the top of the file; the avatar design lines 18-24 write the same
   // four keyframes for 9a. They are copied here as the canvas writes them.
   const KEYFRAMES = [
     "@keyframes lvBlink{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.1)}}",
@@ -178,7 +178,7 @@ describe("the avatar's CSS", () => {
     expect(block()).toContain(fold(keyframes));
   });
 
-  // agent-avatars.dc.html lines 33-36 and 46, and the same rules in r1-screens.dc.html: the canvas's selector, the
+  // the avatar design lines 33-36 and 46, and the same rules in the screens design: the canvas's selector, the
   // app's (the eye group is `.av-eye`, the iris group `.av-iris-group`, the state is `data-state`) and the animation.
   const STATES: Array<[canvas: string, app: string, animation: string, delayed: boolean]> = [
     [".k-eye.st-idle .ey-eye", '.ui-avatar[data-state="idle"] .av-eye', "lvBlink 4.6s infinite", true],

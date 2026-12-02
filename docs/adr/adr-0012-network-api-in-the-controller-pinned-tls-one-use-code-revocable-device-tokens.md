@@ -153,7 +153,7 @@ Rejected alternatives:
 
 *Added 2026-11-07, at `r1.s2.w5`.* This section adds the five guards that "Out of this item" left to
 this item. It adds no verb, no route and no wire type, and it changes no decision above. The
-planning audit items C2, C4, C7, C11 and C13 and the guards rulings of `SPINE.md` are its source.
+planning audit items C2, C4, C7, C11 and C13 and the guards rulings of the spine are its source.
 
 **The rate limit (audit C4).**
 - Two counters per peer address, each over a sliding 10 minutes: failed codes (a `/v1/pair` answer of

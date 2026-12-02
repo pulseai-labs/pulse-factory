@@ -1,6 +1,6 @@
 // The agent avatar of the canvas's approved 9a, "Head with one eye": a coloured head of one of eight
 // shapes in a 40×40 box, with one eye in a dark socket. The geometry is ported from
-// docs/specs/r1/r1.s5-…/canvas/agent-avatars.dc.html: `rr` (line 153) and `BOTS` (the head bodies, lines
+// the approved avatar design's agent-avatars file: `rr` (line 153) and `BOTS` (the head bodies, lines
 // 155–164), `BOT_EYE` (the eye of each head, line 176), the `boteye` branch of `avatar()` (lines 198–203)
 // with its markup (the `isEye` block of the 9a template, line 60) and the picks of 9a (line 222).
 // `avatar.test.tsx` checks every head against that source.
@@ -74,7 +74,7 @@ export const BUILT_IN_AGENTS = {
 
 export type BuiltInAgent = keyof typeof BUILT_IN_AGENTS;
 
-/** The 9a palette's names of the built-in agents' colours (agent-avatars.dc.html, `PALETTE` and the picks of 9a). */
+/** The 9a palette's names of the built-in agents' colours (the avatar design, `PALETTE` and the picks of 9a). */
 const PALETTE_ID: Record<BuiltInAgent, string> = {
   orchestrator: "violet",
   autopilot: "red",
@@ -82,7 +82,7 @@ const PALETTE_ID: Record<BuiltInAgent, string> = {
   plain: "gray",
 };
 
-/** agent-avatars.dc.html line 181. */
+/** the avatar design line 181. */
 function hash(text: string): number {
   let h = 0;
   for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) % 997;
@@ -90,7 +90,7 @@ function hash(text: string): number {
 }
 
 /**
- * The delay of the eye's loop, 9a's `dl` (agent-avatars.dc.html line 196): `-(hash(colour + head + size) % 60) / 10`
+ * The delay of the eye's loop, 9a's `dl` (the avatar design line 196): `-(hash(colour + head + size) % 60) / 10`
  * seconds, from 0 to -5.9 s. A custom agent's colour is its CSS colour.
  */
 function avatarDelay(colour: string, head: HeadId, size: AvatarSize): string {

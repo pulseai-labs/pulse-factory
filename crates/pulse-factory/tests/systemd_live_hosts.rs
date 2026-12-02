@@ -1,5 +1,5 @@
 //! AC-19 of `r2.s2.w3`, and the run that CI's `systemd live` step and `scripts/check-hosts-systemd.sh`
-//! make with `--ignored` (AC-23, AC-24; SPINE.md Q7, audit 13): the real `pulse-factory controller`
+//! make with `--ignored` (AC-23, AC-24; the spine's Q7, audit 13): the real `pulse-factory controller`
 //! with `PF_HOST_LAUNCHER=systemd`, run as a transient systemd user unit, and a paper seat in a
 //! session host that is a unit of its own. Every test is `#[ignore]`d and named `systemd_live_*`,
 //! because a seat inside `seat-fence` reaches no user manager. Without `--ignored` this file only has

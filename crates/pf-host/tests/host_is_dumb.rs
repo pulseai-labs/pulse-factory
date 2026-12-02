@@ -1,4 +1,4 @@
-//! AC-8: the host stays dumb (SPINE.md G1). Its manifest names no engine, workflow, rule or adapter
+//! AC-8: the host stays dumb (the spine's G1). Its manifest names no engine, workflow, rule or adapter
 //! crate (and no async runtime), and its source names no runtime, workflow or rule word. In the
 //! style of `crates/pulse-factory/tests/no_method_code.rs`: each check has a case over a bad sample
 //! that must fire.

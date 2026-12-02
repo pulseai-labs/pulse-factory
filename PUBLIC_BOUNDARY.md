@@ -31,3 +31,4 @@ fixtures-must-be: synthetic
 - No AI-workspace material: specs in progress, planning documents, memory bank, handoffs, agent
   transcripts or run ledgers.
 - No local run stores or their write-ahead logs.
+- Text here may cite planning item IDs (such as `r2.s3.w5` or `d37`). It never names a private planning file (such as `SPINE.md`, a spec path or a handoff) or a private design-canvas version. A path pattern a workflow reads (such as `docs/specs/**`) is not a planning file.

@@ -225,7 +225,7 @@ The session host (ADR-0001, amendment of 2026-11-16) adds one workspace member a
   --all-targets -- -D warnings` pass. Its yank status was not checked: the seat that built this item had
   no network.
 - **Not taken.** `nix` (0.28.0) and `rustix` (1.1.6) are in the lock through other crates. Each is a
-  larger surface than the dozen calls the host makes. `libc` is the smaller surface (SPINE.md r2.s2,
+  larger surface than the dozen calls the host makes. `libc` is the smaller surface (the spine r2.s2,
   Q2). Both stay open if the host grows past these calls.
 - **Reversibility.** The calls sit in one module (`crates/pf-host/src/peer.rs`) and in the host's
   start-up, so a swap for `nix` touches those two files.

@@ -3,7 +3,7 @@
    styles/app.css and src/ui/ui.css (styles.test.ts checks this file by name): no raw colour, font size or
    radius, and no custom property set here. The sizes of the layout are tokens (`--titlebar-h`, `--rail-w`,
    `--sidebar-w`, `--dock-w`, `--rail-btn`, `--tab-h`, `--column-max`); each length below is read off the
-   markup of frames 11a, 11e, 11h, 11i and 11j (docs/specs/r1/r1.s5-…/canvas/r1-screens.dc.html). */
+   markup of frames 11a, 11e, 11h, 11i and 11j of the approved design. */
 
 /* Title bar (11a). The left padding leaves room for the window's traffic lights (`--titlebar-inset`). */
 .titlebar { flex: none; height: var(--titlebar-h); display: flex; align-items: center; gap: 10px; padding: 0 14px 0 calc(var(--titlebar-inset, 0px) + 14px); border-bottom: var(--hairline); background: var(--gray-1); box-sizing: border-box; }

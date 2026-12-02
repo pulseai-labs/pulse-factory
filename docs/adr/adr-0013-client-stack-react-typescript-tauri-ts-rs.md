@@ -201,7 +201,7 @@ older Node 22.
   that the UI sends (`deviceName` becomes `device_name`). No test on draco-desk compiles it. The
   `macos-app` build compiles it, and the d13 walk runs it.
 - The screens match the canvas pixel for pixel. This item follows the layout, the type, the colours
-  and the copy of the approved screens and departs where `SPINE.md` rules it (3a's one code field,
+  and the copy of the approved screens and departs where the spine rules it (3a's one code field,
   3b's server row, 3c's retry rule, Q5's rail). The operator compares the screenshots with the canvas.
 
 Revisit this ADR when the Android app is planned, or the macOS webview fails the terminal or the editor.
@@ -277,8 +277,8 @@ capability file and no storage key.
   that no token or code is in storage, the console, the DOM or a bridge answer.
 - **The look is not claimed.** The chat screens are built for function from the structure of the approved
   screens 2a to 2c and 6a, and no test judges their look. The pixel claim of the earlier section covers
-  `r1.s2`'s screens only. The look of the chat is `r1.s5`'s work, compared against canvas version
-  `1794071391-77bb`.
+  `r1.s2`'s screens only. The look of the chat is `r1.s5`'s work, compared against the approved design
+  frames.
 - **Known limits.** The cost in weighted units (wu) is computed at the last turn's cache TTL, because
   `ChatUsage` sums cache writes without the 5-minute and 1-hour split; a split in the wire type is a later
   `pf-api` change. The wire has no persona text for an agent and no session title, so the Agents page shows the
@@ -300,7 +300,7 @@ capability file and no storage key.
 ### Unverified claims (r1.s3.w5)
 - The chat runs in the Mac app's webview: the `Channel` delivers the stream, the approval card is answered and
   the controls work there. The d17 walk on the MacBook checks it, with the real qualified Claude Code copy.
-- The look of the chat screens. `r1.s5` compares them with canvas `1794071391-77bb`.
+- The look of the chat screens. `r1.s5` compares them with the approved design frames.
 
 ## Amendment, 2026-11-10 (`r1.s4.w3`)
 
@@ -373,7 +373,7 @@ Checked on draco-desk on 2026-11-10 with the item's verification commands (each 
 
 ## Amendment, 2026-11-12 (`r1.s5.w1`)
 
-The spine `r1.s5` restyles every screen Release 1 built to the approved canvas (pin `1794491284-3f16`).
+The spine `r1.s5` restyles every screen Release 1 built to the approved design.
 This item is its first round. It gives round 2 the tokens, the shared components and the screenshot
 line. It moves no element and no function.
 
@@ -938,7 +938,7 @@ Checked on draco-desk on 2026-11-15, on the branch cut from `origin/main` at `78
 ## Amendment, 2026-11-22 (Accepted): the Needs you cards read the decision block, and the app shows a notification
 
 `r2.s11.w5`, the last item of the spine `r2.s11`. Status: Accepted, 2026-11-23, at the close of spine `r2.s11`. It follows
-the approved frames 12a to 12f of the canvas at version `1795287632-34c6`. The text above this amendment does not
+the approved frames 12a to 12f of the approved design. The text above this amendment does not
 change. Where the text above says that the app declares no capability file, this amendment replaces that rule.
 
 - **The cards read the decision block.** A request whose `show` answers a `decision` is drawn from it alone: the
@@ -985,7 +985,7 @@ change. Where the text above says that the app declares no capability file, this
   pins moved to `tauri` 2.12.5 (2026-10-21), `tauri-build` 2.7.4 (2026-10-21), `@tauri-apps/api` 2.12.4
   (2026-10-14) and `@tauri-apps/cli` 2.12.4 (2026-10-21). Later moves return to the four-month bar. Only `cargo
   update` resolved `Cargo.lock`, and npm wrote `apps/package-lock.json`: no build on draco-desk compiles Tauri.
-- **The frames' pin and what this item rules.** The frames are at canvas version `1795287632-34c6`. This item rules
+- **What this item rules.** This item rules
   these differences, and the walk counts none of them as a gap. (Approach 5) A seat's park file whose options send
   answers shows the typed answer ("Another answer" with Send), not the frame's note field: an act with an option
   carries no text of its own, so a note could not go with an answer option. (Approach 6) An option press makes the
@@ -1026,7 +1026,7 @@ Each waits for the `macos-app` CI job of the item's PR or for d34's walk on the 
 ## Amendment, 2026-11-28 (Proposed): the clear grant in the app, the line on each card and the settled rows
 
 `r2.s3.w5`, the last item of the spine `r2.s3`. **Status: Proposed;** the close of the spine marks it Accepted. It
-follows the approved frames 13a to 13i of the page "R2 Orchestrator Grant" at canvas version `1795860316-ffd5`. The
+follows the approved frames 13a to 13i of the page "R2 Orchestrator Grant" in the approved design. The
 text above this amendment does not change, except that the page "Answered today" is now "Done today". It goes with
 ADR-0012's amendment of the same date.
 
