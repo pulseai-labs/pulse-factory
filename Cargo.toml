@@ -5,6 +5,7 @@ members = [
     "crates/pf-store-sqlite",
     "crates/pf-workflow",
     "crates/pf-rules",
+    "crates/pf-adapter-push",
     "crates/pf-adapter-omp",
     "crates/pf-adapter-claude",
     "crates/pf-adapter-fake",
