@@ -8,8 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+pf-adapter-push = { path = "../pf-adapter-push" }
 pf-engine = { path = "../pf-engine" }
-pf-rules = { path = "../pf-rules" }
 portable-pty.workspace = true
 serde_json.workspace = true
 

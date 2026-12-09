@@ -315,6 +315,12 @@ parks the unit through `Engine::park`.
 
 ### Push events
 
+The crate `pf-adapter-push` holds the push watch (`PushWatch`) for every seat adapter. An adapter
+feeds the watch each finished shell command with its exit code, and the watch gives back the events
+of this section and of "Default branch check". It also writes and reads the position keys
+`push_seq`, `refs` and `baseline`. Every seat adapter has this one audit path for `git-effects`. The
+rest of this section says what the watch does.
+
 - The adapter learns of each tool call that ran a shell command, and its exit code. It does **not**
   learn the call's output: a first push prints no SHA, an update prints a short one, and a seat can
   print any text. A branch and a SHA never come from output.

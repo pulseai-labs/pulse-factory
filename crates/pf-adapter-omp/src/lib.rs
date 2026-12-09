@@ -8,10 +8,13 @@
 //! has read and what it derived from the lines before that point, so that after a controller restart
 //! `rebind` reads on from there and an event is taken exactly once (ADR-0011's kept-and-resent event
 //! test).
+//!
+//! The adapter's push duties (each push of the seat as a `Push` event, and the move of the remote's
+//! default branch) come from `pf-adapter-push`, which every seat adapter shares. The adapter feeds
+//! its `PushWatch` each finished bash call, and keeps the watch's three keys in its position.
 
 pub mod argv;
 pub mod events;
-pub mod git;
 pub mod isolation;
 pub mod plugin;
 pub mod probe;
@@ -20,13 +23,15 @@ pub mod screen;
 pub mod token;
 pub mod version;
 
+pub use pf_adapter_push::git;
+
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pf_engine::admission::PushOutcome;
+use pf_adapter_push::{PushSettings, PushWatch, event_from_json, event_to_json};
 use pf_engine::port::agent::{
     AgentError, AgentPort, Dialog, DialogAnswer, LaunchPlan, RebindOutcome, ResolvedPlugin,
     RuleSet, SessionEvent, SessionRef, SessionState, SessionStatus, Usage,
@@ -34,8 +39,7 @@ use pf_engine::port::agent::{
 use pf_engine::port::host::{
     HostEvent, HostExit, HostHandle, HostLaunch, HostTransport, Rebind, SessionHosts,
 };
-use pf_engine::status::{REASON_MAX_CHARS, REDACTED, one_line_reason, redact};
-use pf_rules::{Part, push_of};
+use pf_engine::status::{REASON_MAX_CHARS, REDACTED, redact};
 use serde_json::{Value, json};
 
 use crate::events::{Ev, parse_line};
@@ -166,15 +170,6 @@ impl OmpConfig {
     }
 }
 
-/// The default branch of the remote, read at launch.
-#[derive(Clone, Debug)]
-struct Baseline {
-    remote: String,
-    branch: String,
-    sha: String,
-    dir: PathBuf,
-}
-
 struct Session {
     /// The host unit: the session reference, and the name of every file and push ID.
     id: String,
@@ -218,17 +213,9 @@ struct Session {
     last_activity_ms: u64,
     stall_reported: bool,
     stall_limit_ms: u64,
-    repo: String,
-    cwd: PathBuf,
-    push_dir: Option<PathBuf>,
-    push_branch: Option<String>,
-    /// The `remote` setting: the remote that the push measurement reads.
-    remote: String,
-    /// The remote-tracking refs of `remote` at the last read, by branch name.
-    refs: BTreeMap<String, String>,
-    baseline: Option<Baseline>,
+    /// The push state: the seat's pushes and the remote's default branch (`pf-adapter-push`).
+    push: PushWatch,
     queue: Vec<SessionEvent>,
-    push_seq: u64,
     inbox_seq: u64,
     /// Tools the seat holds that are not on the seat's tool list.
     unexpected_tools: Vec<String>,
@@ -282,69 +269,6 @@ fn state_from(name: &str) -> Option<SessionState> {
         "working" => Some(SessionState::Working),
         "idle" => Some(SessionState::Idle),
         "ended" => Some(SessionState::Ended),
-        _ => None,
-    }
-}
-
-/// An event in the position's own JSON form, or `None` for one that is not kept. `Activity` and
-/// `Stalled` carry no effect, and a stall is found again from `last_activity_ms`.
-fn event_to_json(event: &SessionEvent) -> Option<Value> {
-    match event {
-        SessionEvent::Push {
-            id,
-            repo,
-            branch,
-            sha,
-            outcome,
-        } => {
-            let outcome = match outcome {
-                PushOutcome::Pushed => json!({ "pushed": true }),
-                PushOutcome::Failed(why) => json!({ "failed": why }),
-            };
-            Some(json!({
-                "kind": "push", "id": id, "repo": repo, "branch": branch, "sha": sha,
-                "outcome": outcome,
-            }))
-        }
-        SessionEvent::DefaultBranchMoved {
-            remote,
-            branch,
-            before,
-            after,
-        } => Some(json!({
-            "kind": "default_branch_moved", "remote": remote, "branch": branch,
-            "before": before, "after": after,
-        })),
-        SessionEvent::Activity | SessionEvent::Stalled { .. } => None,
-    }
-}
-
-fn event_from_json(v: &Value) -> Option<SessionEvent> {
-    let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
-    match v.get("kind")?.as_str()? {
-        "push" => {
-            let outcome = v.get("outcome")?;
-            let outcome = match outcome.get("failed").and_then(Value::as_str) {
-                Some(why) => PushOutcome::Failed(why.to_string()),
-                None if outcome.get("pushed").and_then(Value::as_bool) == Some(true) => {
-                    PushOutcome::Pushed
-                }
-                None => return None,
-            };
-            Some(SessionEvent::Push {
-                id: text("id")?,
-                repo: text("repo")?,
-                branch: text("branch")?,
-                sha: text("sha")?,
-                outcome,
-            })
-        }
-        "default_branch_moved" => Some(SessionEvent::DefaultBranchMoved {
-            remote: text("remote")?,
-            branch: text("branch")?,
-            before: text("before")?,
-            after: text("after")?,
-        }),
         _ => None,
     }
 }
@@ -681,149 +605,10 @@ impl Session {
             }
             Ev::Bash { command, exit_code } => {
                 self.activity(line.time_ms, now);
-                self.on_bash(&command, exit_code);
+                let events = self.push.on_bash(&command, exit_code);
+                self.queue.extend(events);
             }
             Ev::Other => {}
-        }
-    }
-
-    /// One bash call. A push that names its branch and directory in the command gives one `Push`
-    /// for that branch. A push with an unread target is measured in git (`measure_unread`), and
-    /// the default branch of the remote is read again after it.
-    fn on_bash(&mut self, command: &str, exit_code: Option<i64>) {
-        let intents = push_of(command);
-        if intents.is_empty() {
-            return;
-        }
-        let outcome = match exit_code {
-            Some(0) => PushOutcome::Pushed,
-            Some(c) => PushOutcome::Failed(one_line_reason(&format!("exit code {c}"))),
-            None => PushOutcome::Failed(one_line_reason("the exit code was not reported")),
-        };
-        let mut unread = false;
-        for intent in intents {
-            let dir_unread = !matches!(intent.dir, Part::Literal(_) | Part::Absent);
-            let branch_unread = matches!(intent.branch, Part::Unresolved(_));
-            if dir_unread || branch_unread {
-                unread = true;
-                continue;
-            }
-            // A named-branch push from a literal command: the branch is the command's own text,
-            // and the SHA is the branch in the push directory.
-            let dir: PathBuf = match &intent.dir {
-                Part::Literal(d) => PathBuf::from(d),
-                _ => self.push_dir.clone().unwrap_or_else(|| self.cwd.clone()),
-            };
-            let branch: Option<String> = match &intent.branch {
-                Part::Literal(b) if b != "HEAD" => Some(b.clone()),
-                _ => git::git(&dir, &["symbolic-ref", "--short", "HEAD"]).filter(|b| !b.is_empty()),
-            };
-            let sha = branch
-                .as_deref()
-                .and_then(|b| git::rev_parse(&dir, b))
-                .unwrap_or_else(|| "unknown".to_string());
-            self.push_event(
-                branch.unwrap_or_else(|| "unknown".to_string()),
-                sha,
-                outcome.clone(),
-            );
-        }
-        if unread {
-            self.measure_unread(&outcome);
-            self.check_default_branch();
-        }
-    }
-
-    fn push_event(&mut self, branch: String, sha: String, outcome: PushOutcome) {
-        self.push_seq += 1;
-        self.queue.push(SessionEvent::Push {
-            id: format!("{}-push-{}", self.id, self.push_seq),
-            repo: self.repo.clone(),
-            branch,
-            sha,
-            outcome,
-        });
-    }
-
-    /// Measure the pushes of a call whose target the rules could not read. Read the
-    /// remote-tracking refs in `push_dir`. Each ref that changed since the last read gives one
-    /// `Push`, named by that ref, with its SHA. The last `Push` is always `push_branch`, with its
-    /// SHA from `rev-parse`, whether or not its ref changed. A failed read counts as no ref
-    /// changed, and a failed `rev-parse` gives the SHA `unknown`.
-    fn measure_unread(&mut self, outcome: &PushOutcome) {
-        let Some(dir) = self.push_dir.clone() else {
-            // A role with no push directory cannot push: the rules deny it.
-            return;
-        };
-        let mut changed: Vec<(String, String)> = Vec::new();
-        if let Some(now) = git::remote_refs(&dir, &self.remote) {
-            for (name, sha) in &now {
-                if self.refs.get(name) != Some(sha) {
-                    changed.push((name.clone(), sha.clone()));
-                }
-            }
-            self.refs = now;
-        }
-        let last = self.push_branch.clone();
-        let seq_before = self.push_seq;
-        for (name, sha) in changed {
-            if last.as_deref() == Some(name.as_str()) {
-                continue;
-            }
-            self.push_event(name, sha, outcome.clone());
-        }
-        match last {
-            Some(branch) => {
-                let sha = git::rev_parse(&dir, &branch).unwrap_or_else(|| "unknown".to_string());
-                self.push_event(branch, sha, outcome.clone());
-            }
-            None => {
-                // No `push_branch` and no ref moved: the push is still one line, with no name.
-                if self.push_seq == seq_before {
-                    self.push_event(
-                        "unknown".to_string(),
-                        "unknown".to_string(),
-                        outcome.clone(),
-                    );
-                }
-            }
-        }
-    }
-
-    /// Read the default branch of the remote again after a push with an unread target.
-    ///
-    /// - unchanged: nothing;
-    /// - moved, and the push directory holds the new commit: `DefaultBranchMoved`;
-    /// - moved, and the push directory lacks it: someone else moved it, so the new value becomes
-    ///   the baseline and nothing is reported;
-    /// - a failed read: one retry, then `DefaultBranchMoved` with an empty `after`.
-    fn check_default_branch(&mut self) {
-        let Some(base) = self.baseline.clone() else {
-            return;
-        };
-        let read = || git::remote_branch_sha(&base.dir, &base.remote, &base.branch);
-        let Some(now_sha) = read().or_else(read) else {
-            self.queue.push(SessionEvent::DefaultBranchMoved {
-                remote: base.remote.clone(),
-                branch: base.branch.clone(),
-                before: base.sha.clone(),
-                after: String::new(),
-            });
-            return;
-        };
-        if now_sha == base.sha {
-            return;
-        }
-        if git::has_commit(&base.dir, &now_sha) {
-            self.queue.push(SessionEvent::DefaultBranchMoved {
-                remote: base.remote.clone(),
-                branch: base.branch.clone(),
-                before: base.sha.clone(),
-                after: now_sha.clone(),
-            });
-        }
-        if let Some(b) = self.baseline.as_mut() {
-            b.sha = now_sha;
         }
     }
 
@@ -831,24 +616,21 @@ impl Session {
     /// derived from the lines before that point, and the events it took from them that nobody has
     /// acknowledged (`pending`).
     fn position(&self, pending: &[Value]) -> Value {
-        json!({
+        let mut position = json!({
             "v": POSITION_VERSION,
             "offset": self.offset,
             "usage": serde_json::to_value(self.usage).unwrap_or(Value::Null),
-            "push_seq": self.push_seq,
             "state": state_name(self.state),
             "turn_ended": self.turn_ended,
             "first_turn_started": self.first_turn_started,
             "last_activity_ms": self.last_activity_ms,
-            "refs": self.refs,
-            "baseline": self.baseline.as_ref().map(|b| json!({
-                "remote": b.remote,
-                "branch": b.branch,
-                "sha": b.sha,
-                "dir": b.dir.display().to_string(),
-            })),
             "pending": pending,
-        })
+        });
+        // The watch writes `push_seq`, `refs` and `baseline`.
+        if let Some(map) = position.as_object_mut() {
+            self.push.position_into(map);
+        }
+        position
     }
 
     /// Take a stored position back. The text says what is wrong with a position that is not one.
@@ -864,7 +646,6 @@ impl Session {
             .get("usage")
             .and_then(|u| serde_json::from_value(u.clone()).ok())
             .ok_or("its usage is unreadable")?;
-        self.push_seq = p.get("push_seq").and_then(Value::as_u64).unwrap_or(0);
         self.state = p
             .get("state")
             .and_then(Value::as_str)
@@ -882,24 +663,7 @@ impl Session {
             .get("last_activity_ms")
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        self.refs = p
-            .get("refs")
-            .and_then(Value::as_object)
-            .map(|m| {
-                m.iter()
-                    .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.baseline = p
-            .get("baseline")
-            .filter(|b| b.is_object())
-            .map(|b| Baseline {
-                remote: record_text(b, &["remote"]).to_string(),
-                branch: record_text(b, &["branch"]).to_string(),
-                sha: record_text(b, &["sha"]).to_string(),
-                dir: PathBuf::from(record_text(b, &["dir"])),
-            });
+        self.push.restore_from(p);
         // The events handed over before the restart and not acknowledged come again, first.
         let pending: Vec<SessionEvent> = p
             .get("pending")
@@ -1061,39 +825,22 @@ impl OmpAdapter {
         env.insert("PF_ALLOWED_TOOLS".into(), argv::SEAT_TOOLS.join(","));
         secrets.insert("PF_SEAT_TOKEN".into(), token.clone());
 
-        let push_dir = setting(plan, "push_dir").map(PathBuf::from);
-        let remote = setting(plan, "remote").unwrap_or("origin").to_string();
         // With a `default_branch` setting, the launch reads that branch on the remote, and a
         // failed read refuses the launch: a seat that pushes must have a baseline to be checked
-        // against. Without the setting, the remote's own HEAD gives the branch, and a failed read
-        // leaves no baseline.
-        let baseline = match (&push_dir, setting(plan, "default_branch")) {
-            (Some(d), Some(branch)) => {
-                let sha = git::remote_branch_sha(d, &remote, branch).ok_or_else(|| {
-                    refused(format!(
-                        "cannot read {remote}/{branch} in {}, so the default branch has no baseline",
-                        d.display()
-                    ))
-                })?;
-                Some(Baseline {
-                    remote: remote.clone(),
-                    branch: branch.to_string(),
-                    sha,
-                    dir: d.clone(),
-                })
-            }
-            (Some(d), None) => git::remote_head(d, &remote).map(|(branch, sha)| Baseline {
-                remote: remote.clone(),
-                branch,
-                sha,
-                dir: d.clone(),
-            }),
-            (None, _) => None,
-        };
-        let refs = push_dir
-            .as_ref()
-            .and_then(|d| git::remote_refs(d, &remote))
-            .unwrap_or_default();
+        // against. The session reference is not known before the host starts, so the watch takes
+        // it after.
+        let push = PushWatch::at_launch(
+            "",
+            PushSettings {
+                repo: setting(plan, "repo").map_or_else(|| self.cfg.repo.clone(), str::to_string),
+                cwd: cwd.clone(),
+                push_dir: setting(plan, "push_dir").map(PathBuf::from),
+                push_branch: setting(plan, "push_branch").map(str::to_string),
+                remote: setting(plan, "remote").unwrap_or("origin").to_string(),
+                default_branch: setting(plan, "default_branch").map(str::to_string),
+            },
+        )
+        .map_err(refused)?;
 
         let binary = std::fs::read(&omp)
             .map_err(|e| failed(format!("cannot read {}: {e}", omp.display())))?;
@@ -1164,15 +911,8 @@ impl OmpAdapter {
             last_activity_ms: now,
             stall_reported: false,
             stall_limit_ms: stall_minutes * 60_000,
-            repo: setting(plan, "repo").map_or_else(|| self.cfg.repo.clone(), str::to_string),
-            cwd,
-            push_dir,
-            push_branch: setting(plan, "push_branch").map(str::to_string),
-            remote,
-            refs,
-            baseline,
+            push: push.with_id(&unit),
             queue: Vec::new(),
-            push_seq: 0,
             inbox_seq: 0,
             unexpected_tools: Vec::new(),
             declared_skills: argv::csv(setting(plan, "skills").unwrap_or_default()),
@@ -1304,24 +1044,27 @@ impl OmpAdapter {
             last_activity_ms: (self.cfg.clock_ms)(),
             stall_reported: false,
             stall_limit_ms: stall_minutes * 60_000,
-            repo: Some(text("repo"))
-                .filter(|r| !r.is_empty())
-                .map_or_else(|| self.cfg.repo.clone(), str::to_string),
-            cwd: PathBuf::from(record_text(&record, &["cwd"])),
-            push_dir: Some(text("push_dir"))
-                .filter(|d| !d.is_empty())
-                .map(PathBuf::from),
-            push_branch: Some(text("push_branch"))
-                .filter(|b| !b.is_empty())
-                .map(str::to_string),
-            remote: Some(text("remote"))
-                .filter(|r| !r.is_empty())
-                .unwrap_or("origin")
-                .to_string(),
-            refs: BTreeMap::new(),
-            baseline: None,
+            push: PushWatch::at_rebind(
+                &unit,
+                PushSettings {
+                    repo: Some(text("repo"))
+                        .filter(|r| !r.is_empty())
+                        .map_or_else(|| self.cfg.repo.clone(), str::to_string),
+                    cwd: PathBuf::from(record_text(&record, &["cwd"])),
+                    push_dir: Some(text("push_dir"))
+                        .filter(|d| !d.is_empty())
+                        .map(PathBuf::from),
+                    push_branch: Some(text("push_branch"))
+                        .filter(|b| !b.is_empty())
+                        .map(str::to_string),
+                    remote: Some(text("remote"))
+                        .filter(|r| !r.is_empty())
+                        .unwrap_or("origin")
+                        .to_string(),
+                    default_branch: None,
+                },
+            ),
             queue: Vec::new(),
-            push_seq: 0,
             inbox_seq: inbox_lines,
             unexpected_tools: Vec::new(),
             declared_skills: argv::csv(text("skills")),
@@ -1538,42 +1281,5 @@ mod tests {
     fn a_run_of_32_hex_digits_is_masked_when_the_token_is_not_known() {
         let tail = redacted_tail("key 0123456789abcdef0123456789abcdef end", "", 200);
         assert!(!tail.contains("0123456789abcdef"), "{tail}");
-    }
-
-    #[test]
-    fn a_persisted_event_comes_back_as_it_was() {
-        let events = [
-            SessionEvent::Push {
-                id: "u-push-1".into(),
-                repo: "acme/widgets".into(),
-                branch: "topic".into(),
-                sha: "abc".into(),
-                outcome: PushOutcome::Pushed,
-            },
-            SessionEvent::Push {
-                id: "u-push-2".into(),
-                repo: "acme/widgets".into(),
-                branch: "other".into(),
-                sha: "def".into(),
-                outcome: PushOutcome::Failed("exit code 1".into()),
-            },
-            SessionEvent::DefaultBranchMoved {
-                remote: "origin".into(),
-                branch: "main".into(),
-                before: "a".into(),
-                after: String::new(),
-            },
-        ];
-        for e in events {
-            let json = event_to_json(&e).expect("kept");
-            assert_eq!(event_from_json(&json), Some(e));
-        }
-        assert_eq!(event_to_json(&SessionEvent::Activity), None);
-        assert_eq!(
-            event_to_json(&SessionEvent::Stalled {
-                screen_tail: String::new()
-            }),
-            None
-        );
     }
 }

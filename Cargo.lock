@@ -848,15 +848,25 @@ dependencies = [
 name = "pf-adapter-omp"
 version = "0.1.0"
 dependencies = [
+ "pf-adapter-push",
  "pf-engine",
  "pf-host",
- "pf-rules",
  "pf-store-sqlite",
  "pf-workflow",
  "portable-pty",
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "pf-adapter-push"
+version = "0.1.0"
+dependencies = [
+ "pf-engine",
+ "pf-rules",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

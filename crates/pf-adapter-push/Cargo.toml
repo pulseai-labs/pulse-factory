@@ -1,0 +1,16 @@
+[package]
+name = "pf-adapter-push"
+description = "The push watch every seat adapter shares: the seat's pushes and the remote's default branch."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pf-engine = { path = "../pf-engine" }
+pf-rules = { path = "../pf-rules" }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
