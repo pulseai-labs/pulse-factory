@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 
 use pf_engine::port::agent::*;
 use pf_engine::port::host::SessionHosts;
-use pf_rules::{Context, OwnPaths, ToolCall, audit_line, decide, is_write_tool};
+use pf_rules::{Context, Decision, Outcome, OwnPaths, ToolCall, audit_line, decide, is_write_tool};
 use pf_workflow::WorkflowFile;
 use pf_workflow::commands::run_argv;
 use pf_workflow::rules::RoleRules;
@@ -84,7 +84,7 @@ impl SeatTable {
         self.len() == 0
     }
 
-    /// Answer one hook call: `{key, tool, command?, path?}`. It never waits on a tick. Any
+    /// Answer one hook call: `{key, tool, command?, path?, cwd?}`. It never waits on a tick. Any
     /// trouble is a deny.
     pub fn answer(&self, args: &Value) -> Value {
         let key = args.get("key").and_then(Value::as_str).unwrap_or_default();
@@ -109,6 +109,28 @@ impl SeatTable {
         if call.command.is_none() && call.path.is_none() && is_write_tool(tool) {
             return deny("a write tool with no path is denied, because the rules cannot judge it");
         }
+        // A hook form that reports the call's directory is held to the launch directory. The check
+        // runs before the rules, which read a relative path and a push with no target from it.
+        if let Some(cwd) = args.get("cwd") {
+            let cwd = cwd.as_str().unwrap_or_default();
+            if !same_directory(cwd, &entry.context.cwd) {
+                let decision = Decision {
+                    outcome: Outcome::Deny,
+                    rule: CWD_RULE.to_string(),
+                    reason: format!(
+                        "the call runs in {cwd}, not in the seat's working directory {}",
+                        entry.context.cwd.display()
+                    ),
+                };
+                let line = audit_line(&entry.context, &call, &decision).replace(key, KEY_MASK);
+                append_line(&entry.audit_log, &line);
+                return json!({
+                    "decision": decision.outcome.as_str(),
+                    "reason": decision.reason.replace(key, KEY_MASK),
+                    "rule": decision.rule,
+                });
+            }
+        }
         let mut context = entry.context.clone();
         context.current_branch = current_branch(&entry.worktree);
         let decision = decide(&entry.rules, &context, &call);
@@ -119,6 +141,21 @@ impl SeatTable {
             "reason": decision.reason.replace(key, KEY_MASK),
             "rule": decision.rule,
         })
+    }
+}
+
+/// The rule of the deny for a call that runs outside the seat's launch directory.
+const CWD_RULE: &str = "cwd-outside-launch";
+
+/// Whether `reported` is the seat's launch directory `launch`, both made canonical. A directory
+/// that cannot be made canonical (it does not exist, or the path is empty) is not the same.
+fn same_directory(reported: &str, launch: &Path) -> bool {
+    match (
+        std::fs::canonicalize(reported),
+        std::fs::canonicalize(launch),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
     }
 }
 
