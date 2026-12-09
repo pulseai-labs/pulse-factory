@@ -1260,7 +1260,7 @@ The JSON is `{"schema_version": 1, "store_version": <n>, "supported_store_versio
 ## `hook`
 
 ```
-pulse-factory hook
+pulse-factory hook [--format omp|claude-code]
 ```
 
 The OMP extension runs this for each tool call of a seat (`/bin/sh -c "$PF_HOOK_CMD"`). Stdin holds
@@ -1277,6 +1277,35 @@ denies with "no controller answers: …". The seat's record `env` carries the va
 a deny included, is final and is never tried again. The wait covers a restart: the new controller
 binds its socket only after tier 1 has rebuilt the seat key table, so a call that waits is answered
 from the whole table.
+
+`--format claude-code` is the form that a Claude Code seat's `PreToolUse` hook runs. The default,
+`--format omp`, is the form above, and its output does not change. Any other value is clap's usage
+error (exit 2). The Claude Code form reads the CLI's hook input from stdin: `{"hook_event_name":
+"PreToolUse","tool_name":..,"tool_input":{..},"cwd":..,..}`. It asks the controller the same question
+as the OMP form and sends the key (`PF_SESSION_KEY`, from the environment only, never from argv), the
+tool, the command or path, and `cwd`. It never sends `tool_input`, so a file's content stays out of the
+socket. For `Bash` it reads `tool_input.command`. For a write tool (`Write`, `Edit`, `MultiEdit`,
+`NotebookEdit`) it reads the first non-empty of `tool_input.file_path`, `tool_input.notebook_path` and
+`tool_input.path`; a write tool with none is denied.
+
+The Claude Code form has two outputs. An allow prints nothing and exits 0. A deny prints one line,
+`{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",
+"permissionDecisionReason":"<reason> [rule <name>]"}}`, to stdout and exits 0; the CLI shows the reason
+to the model and does not run the call. The reason is the controller's reason cut to 500 characters,
+then ` [rule <name>]`. The name is the rule that the controller's answer holds for a judged call, or
+`controller` for a controller deny that holds no rule (an unknown key, for example), `background`,
+`no-cwd`, or `hook` for any other deny the hook makes itself (no key, unreadable or non-JSON input,
+another event, no tool, no command, no path, no controller), as in `... [rule hook]`. The form writes
+nothing to stderr.
+
+Every failure is a deny in this shape, and three denies belong to this form. A `Bash` call whose
+`tool_input.run_in_background` is anything but the JSON `false` (absent is allowed) is denied with
+rule `background`, and the controller never sees it: a background command outlives the call, and the
+rules cannot judge what it does later. An input that names no working directory (`cwd` absent, empty
+or not a string) is denied with "the call names no working directory" and rule `no-cwd`. A call whose
+`cwd` is not the seat's launch directory is denied by the controller with rule `cwd-outside-launch`
+(`role-rules.md`). Input from any hook event but `PreToolUse` is denied. A seat's settings file runs
+this command for `PreToolUse` with `onFailure: "block"`, so any other exit also blocks the call.
 
 ## `controller`
 

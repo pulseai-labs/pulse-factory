@@ -122,6 +122,13 @@ call. The `push_dir` of the seat's context is a second place a push may run from
 push is judged as itself: `git -C "$wt" push origin other` is a push of `other`, and
 `git switch main && git push` is a push to `main`.
 
+A hook form that reports the call's directory is held to the seat's launch `cwd`. The Claude Code
+form of `pulse-factory hook` sends the `cwd` of each call. Before any rule runs, the controller makes
+that `cwd` and the seat's launch `cwd` canonical and compares them. A call from another directory, or
+from a directory that cannot be made canonical, is denied with the rule `cwd-outside-launch`, and the
+audit log records it like any deny. So a relative path and a push with no target are never read from a
+directory the rules did not expect. The OMP form reports no directory, and the check does not run for it.
+
 ## The `reviewer` role
 
 The `reviewer` role reads an item PR and writes its verdict (`workflows/ossify-spine/rules/reviewer.yaml`).

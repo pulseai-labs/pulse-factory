@@ -236,6 +236,9 @@ Rules reach the runtime through its own hook. The adapter does not enforce them 
   `pf_workflow::rules::RoleRules`. `context` holds the seat, its current and own branch, the default
   branch, the forge's API hosts and the seat's own paths. `tool_call` is `{ tool, command or path }`,
   so any runtime can state its calls this way.
+- A Claude Code seat reaches the same controller verb through `pulse-factory hook --format claude-code`:
+  the hook reads the CLI's `PreToolUse` input and answers a deny in the CLI's own shape
+  (`docs/contracts/cli.md`, "`hook`").
 - A `deny` is a block with the decision's `reason`. The hook must stop the call and show the reason to
   the seat. The deny list and the role classes are in `docs/contracts/role-rules.md` and ADR-0005.
 - **Fail closed.** If the hook cannot run, cannot read the rules or cannot read the call, it denies.

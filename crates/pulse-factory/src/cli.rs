@@ -63,10 +63,19 @@ pub enum Verb {
     Api(ApiArgs),
     /// Back up, restore and check the store with no controller running (CLI only).
     Store(StoreArgs),
-    /// Judge one tool call of a seat (the extension runs this; stdin holds the call).
-    Hook,
+    /// Judge one tool call of a seat (the OMP extension or the Claude Code hook runs this; stdin
+    /// holds the call).
+    Hook(HookArgs),
     /// Run the controller in the foreground.
     Controller(ControllerArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct HookArgs {
+    /// The shape of the call on stdin and of the answer: the OMP extension's, or Claude Code's
+    /// `PreToolUse` hook.
+    #[arg(long, value_enum, default_value_t = crate::hook::HookFormat::Omp)]
+    pub format: crate::hook::HookFormat,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -834,7 +843,7 @@ pub fn run(args: Vec<OsString>) -> i32 {
             StoreVerb::Restore(a) => crate::store_verbs::restore(&a),
             StoreVerb::CheckUpgrade(a) => crate::store_verbs::check_upgrade(&a),
         },
-        Verb::Hook => crate::hook::run(),
+        Verb::Hook(a) => crate::hook::run(a.format),
         Verb::Controller(a) => crate::controller::run(&a),
     }
 }
