@@ -530,8 +530,10 @@ nobody reads.
 and `apps/desktop/src-tauri/capabilities/default.json` is the app's first capability file. Its `windows` is
 `["main"]` (the label `tauri.conf.json` gives the one window) and its permissions are the four `notification:`
 entries that the notifier's calls need: `allow-is-permission-granted`, `allow-request-permission`,
-`allow-notify` and `allow-register-listener`. It grants no `notification:default`, no `core:` entry and no other
-plugin. `notice_ack` goes through the one `verb` command and adds no command. `tauri-commands.test.ts` reads the
+`allow-notify` and `allow-register-listener`. It also grants the two window calls that Tauri's drag script makes
+for the title bar's `data-tauri-drag-region` parts: `core:window:allow-start-dragging` (a press drags the window)
+and `core:window:allow-internal-toggle-maximize` (a double-click zooms it), added by patch `fix/mac-window-drag`.
+It grants no `notification:default`, no other `core:` entry and no other plugin. `notice_ack` goes through the one `verb` command and adds no command. `tauri-commands.test.ts` reads the
 file.
 
 A command returns the wire type itself, with no `{"ok": …}` envelope. A command that fails rejects
