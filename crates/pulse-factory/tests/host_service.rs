@@ -182,6 +182,15 @@ impl Rig {
     }
 
     fn launch(&self, key: &str, script: &str) -> Result<HostHandle, HostError> {
+        self.launch_with(key, script, json!({"id": "paper"}))
+    }
+
+    fn launch_with(
+        &self,
+        key: &str,
+        script: &str,
+        runtime: Value,
+    ) -> Result<HostHandle, HostError> {
         self.hosts().launch(HostLaunch {
             session_kind: "seat".to_string(),
             session_key: key.to_string(),
@@ -191,7 +200,7 @@ impl Rig {
             files: Vec::new(),
             secrets: [("PF_SESSION_KEY".to_string(), SECRET.to_string())].into(),
             transport: HostTransport::Pipes,
-            runtime: json!({"id": "paper"}),
+            runtime,
             settings: json!({"env.PF_SESSION_KEY": SECRET}),
             run_binding: json!({"run_id": "R-1", "unit_id": "u1"}),
             resume: Value::Null,
@@ -392,6 +401,79 @@ fn a_seats_record_env_carries_the_resolved_hook_wait_and_the_child_sees_it() {
     );
     let environ = std::fs::read(format!("/proc/{}/environ", h.child_pid)).unwrap();
     assert!(contains(&environ, "PF_HOOK_WAIT_SECONDS=7"));
+}
+
+#[test]
+fn a_seats_record_lists_what_its_adapter_delivered() {
+    let rig = Rig::detached();
+    // `delivered` leaves `runtime` and fills `plugins` and `skills`.
+    let delivered = json!({
+        "plugins": [{"name": "ossify", "version": "1.2.3", "source": "/pins/ossify", "sha256": "ab12"}],
+        "skills": ["ossify:close", "ossify:run-spine"],
+    });
+    let h = rig
+        .launch_with(
+            KEY,
+            "sleep 60",
+            json!({"id": "claude-code", "version": "2.1.319", "delivered": delivered}),
+        )
+        .unwrap();
+    assert_eq!(h.record["plugins"], delivered["plugins"]);
+    assert_eq!(h.record["skills"], delivered["skills"]);
+    assert_eq!(
+        h.record["runtime"],
+        json!({"id": "claude-code", "version": "2.1.319"}),
+        "no `delivered` stays in the runtime"
+    );
+    // The record file holds the same.
+    let unit = h.unit.clone();
+    let (record_file, _) = rig.files(&unit);
+    let on_disk: Value =
+        serde_json::from_str(&std::fs::read_to_string(record_file).unwrap()).unwrap();
+    assert_eq!(on_disk["plugins"], delivered["plugins"]);
+    assert!(on_disk["runtime"].get("delivered").is_none());
+    // A launch with none writes `[]` for both.
+    let none = rig.launch("R-1/u2", "sleep 60").unwrap();
+    assert_eq!(none.record["plugins"], json!([]));
+    assert_eq!(none.record["skills"], json!([]));
+    let empty = rig
+        .launch_with(
+            "R-1/u3",
+            "sleep 60",
+            json!({"id": "x", "delivered": {"plugins": [], "skills": []}}),
+        )
+        .unwrap();
+    assert_eq!(empty.record["plugins"], json!([]));
+    assert_eq!(empty.record["skills"], json!([]));
+}
+
+#[test]
+fn a_malformed_delivered_fails_before_a_record_is_written() {
+    let bad = [
+        json!("text"),
+        json!({"plugins": "x", "skills": []}),
+        json!({"plugins": []}),
+        json!({"plugins": [{"name": "a", "version": "1", "source": "s"}], "skills": []}),
+        json!({"plugins": [{"name": "a", "version": 1, "source": "s", "sha256": "h"}], "skills": []}),
+        json!({"plugins": [], "skills": [1]}),
+    ];
+    for delivered in bad {
+        let rig = Rig::detached();
+        let err = rig
+            .launch_with(
+                KEY,
+                "sleep 60",
+                json!({"id": "claude-code", "delivered": delivered}),
+            )
+            .unwrap_err();
+        assert!(err.0.contains("runtime.delivered"), "{}", err.0);
+        let exists = rig.probe.record_exists.get().expect("the check is set");
+        assert!(!exists(1), "a record was written for {delivered}");
+        assert!(
+            rig.probe.starts.lock().unwrap().is_empty(),
+            "a host started"
+        );
+    }
 }
 
 #[test]

@@ -201,6 +201,44 @@ pub fn session_name(kind: &str, key: &str) -> String {
     format!("s{}", &hash[..16])
 }
 
+/// Take `delivered` out of a launch's `runtime`. The record keeps the rest of `runtime`, and its
+/// `plugins` and `skills` hold what the adapter delivered (`[]` for a session with none). A
+/// `delivered` that is not `{plugins: [{name, version, source, sha256}…], skills: [string…]}` fails
+/// the launch, so no record is written for it.
+fn lift_delivered(runtime: &Value) -> Result<(Value, Value, Value), String> {
+    let mut runtime = runtime.clone();
+    let Some(delivered) = runtime.as_object_mut().and_then(|m| m.remove("delivered")) else {
+        return Ok((runtime, json!([]), json!([])));
+    };
+    let bad = |why: &str| format!("the launch's runtime.delivered is malformed: {why}");
+    let object = delivered
+        .as_object()
+        .ok_or_else(|| bad("it is not an object"))?;
+    let plugins = object
+        .get("plugins")
+        .and_then(Value::as_array)
+        .ok_or_else(|| bad("plugins is not a list"))?;
+    for p in plugins {
+        for key in ["name", "version", "source", "sha256"] {
+            if p.get(key).and_then(Value::as_str).is_none() {
+                return Err(bad(&format!("a plugin has no text field {key}")));
+            }
+        }
+    }
+    let skills = object
+        .get("skills")
+        .and_then(Value::as_array)
+        .ok_or_else(|| bad("skills is not a list"))?;
+    if skills.iter().any(|s| !s.is_string()) {
+        return Err(bad("a skill is not text"));
+    }
+    Ok((
+        runtime,
+        Value::Array(plugins.clone()),
+        Value::Array(skills.clone()),
+    ))
+}
+
 fn secret_stand_in(value: &str) -> String {
     format!("sha256:{}", sha256::sha256_hex(value.as_bytes()))
 }
@@ -749,16 +787,17 @@ impl HostService {
                 json!({"kind": "pty", "rows": rows, "cols": cols})
             }
         };
+        let (runtime, plugins, skills) = lift_delivered(&l.runtime)?;
         let body = json!({
             "argv": l.argv.iter().map(|a| fill(a)).collect::<Vec<_>>(),
             "cwd": l.cwd,
             "env": env,
             "secret_names": l.secrets.keys().collect::<Vec<_>>(),
             "transport": transport,
-            "runtime": l.runtime,
+            "runtime": runtime,
             "settings": body_settings,
-            "plugins": [],
-            "skills": [],
+            "plugins": plugins,
+            "skills": skills,
             "rules_sha256": rules_sha256,
             "run_binding": l.run_binding,
             "resume": l.resume,

@@ -18,7 +18,7 @@ fn subdirs(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
-fn manifest_version(dir: &Path) -> Option<String> {
+pub(crate) fn manifest_version(dir: &Path) -> Option<String> {
     for rel in [".claude-plugin/plugin.json", "package.json", "plugin.json"] {
         let Ok(text) = std::fs::read_to_string(dir.join(rel)) else {
             continue;
@@ -101,4 +101,81 @@ pub fn resolve(
             "plugin {name} was not found in any plugin directory"
         ))),
     }
+}
+
+/// The hash of a directory by `pf_workflow::pin`'s rule: the SHA-256 of the manifest of
+/// `<rel>\0<hash of the entry>\n` lines in sorted order. A file is hashed by its bytes and a
+/// symlink by the text `link:<target>`. A test checks this function against `pin_dir`.
+pub fn dir_hash(dir: &Path) -> Result<String, String> {
+    let mut entries = std::collections::BTreeMap::new();
+    collect(dir, "", &mut entries)?;
+    let mut manifest = Vec::new();
+    for (rel, hash) in &entries {
+        manifest.extend_from_slice(rel.as_bytes());
+        manifest.push(0);
+        manifest.extend_from_slice(hash.as_bytes());
+        manifest.push(b'\n');
+    }
+    Ok(pf_engine::claim::sha256_hex(&manifest))
+}
+
+fn collect(
+    dir: &Path,
+    rel: &str,
+    out: &mut std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    let fail = |p: &Path, e: &dyn std::fmt::Display| format!("cannot read {}: {e}", p.display());
+    for entry in std::fs::read_dir(dir).map_err(|e| fail(dir, &e))? {
+        let name = entry.map_err(|e| fail(dir, &e))?.file_name();
+        let name = name
+            .into_string()
+            .map_err(|_| format!("a name under {} is not UTF-8", dir.display()))?;
+        let path = dir.join(&name);
+        let rel_path = if rel.is_empty() {
+            name
+        } else {
+            format!("{rel}/{name}")
+        };
+        let meta = std::fs::symlink_metadata(&path).map_err(|e| fail(&path, &e))?;
+        if meta.is_dir() {
+            collect(&path, &rel_path, out)?;
+        } else if meta.file_type().is_symlink() {
+            let target = std::fs::read_link(&path).map_err(|e| fail(&path, &e))?;
+            out.insert(
+                rel_path,
+                pf_engine::claim::sha256_hex(format!("link:{}", target.display()).as_bytes()),
+            );
+        } else if meta.is_file() {
+            let bytes = std::fs::read(&path).map_err(|e| fail(&path, &e))?;
+            out.insert(rel_path, pf_engine::claim::sha256_hex(&bytes));
+        } else {
+            return Err(format!(
+                "{} is neither a file, a directory nor a symlink",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What an OMP launch delivers, for the launch record: each plugin directory as passed with its
+/// name (the directory name), its manifest version, its path and its hash, and the `skills`
+/// setting's entries as given.
+pub fn delivered(plugins: &[String], skills: &[String]) -> Result<serde_json::Value, AgentError> {
+    let mut list = Vec::new();
+    for p in plugins {
+        let dir = PathBuf::from(p);
+        let name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| p.clone());
+        let sha256 = dir_hash(&dir).map_err(AgentError::Refused)?;
+        list.push(serde_json::json!({
+            "name": name,
+            "version": manifest_version(&dir).unwrap_or_else(|| "unknown".to_string()),
+            "source": p,
+            "sha256": sha256,
+        }));
+    }
+    Ok(serde_json::json!({"plugins": list, "skills": skills}))
 }

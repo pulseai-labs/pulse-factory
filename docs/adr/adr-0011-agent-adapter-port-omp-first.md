@@ -31,7 +31,7 @@
   is safe to repeat, and a reference the adapter does not know is `Ok`. The controller calls `stop` for
   every session it ends, so no seat outlives its stage. `is_alive` of a reference the adapter does not
   know is `Ok(false)`: after a restart the controller parks the unit that holds it.
-- Execution units are interactive terminal sessions. There is no headless or API substitute.
+- Execution units are interactive terminal sessions. There is no headless or API substitute. (replaced at r2.s4.w3)
 - Release 0 runs cheap seats only, in OMP, as the r3.s2 pilot did. The pilot drove OMP through T3
   Code's injected extension, and Pulse Factory depends on no T3 Code. So it was not known whether
   Pulse Factory could get these signals from an interactive OMP session by itself. The spike below
@@ -193,7 +193,7 @@ names the one probe that was not re-run.
 
 ## Amendment, 2026-11-08 (`r1.s3.w1`): chat sessions
 
-The rule "Execution units are interactive terminal sessions" holds for **run seats**, which this port
+The rule "Execution units are interactive terminal sessions" holds for **run seats**, which this port (replaced at r2.s4.w3)
 serves. A **chat session**, where the operator talks to an agent, runs on a separate chat port
 (`ChatPort`, ADR-0014), with its own adapter crates. A chat adapter drives its runtime headless over a
 structured protocol, not a terminal. It does not replace the nine duties here and adds none to them.
@@ -238,3 +238,87 @@ it lands, and that work's close marks it Accepted. It goes with ADR-0001's amend
   `--resume` keeps the session. `pulse-factory hook` gains a mode that answers in that shape.
 - **Every seat runs with its harness's prompts off.** The seat's authority comes from its role's rule
   set, enforced by Pulse Factory's own hook, never from a harness prompt (ADR-0005, amended).
+
+## Amendment, 2026-12-09 (`r2.s4.w3`, Proposed): a Claude Code seat, as built, and its first qualification record
+
+**Status: Proposed; ruled by the operator on 2026-12-09.** It takes effect when the code that builds
+it lands, and that work's close marks it Accepted. It goes with ADR-0009's amendment of 2026-12-09 and
+ADR-0014's.
+
+- **The Claude parts of the amendment of 2026-11-16, as built.** `ClaudeSeat` (crate
+  `pf-adapter-claude`) is the agent port's adapter for the pinned Claude Code CLI. It runs headless over
+  stream-json in a session host with the pipes transport, in `bypassPermissions`, with `--tools`
+  `Bash,Read,Edit,Write,Glob,Grep,Skill`, `--setting-sources=`, a settings file it writes
+  (`disableBundledSkills`, `disableSkillShellExecution`, a `PreToolUse` hook with `onFailure: "block"`),
+  no MCP server, an allowlisted environment, and `--max-budget-usd` from the plan's `max_budget_cents`
+  (a plan with none is refused). Its plugins are a copy that the adapter builds from an allow-list
+  in the launch directory (skills, `bin/` and `lib/` only), with one `--plugin-dir` for each, and a skill
+  is declared by exact name. Every `init` event is checked against what it delivered, and a difference
+  stops the process group. The launch record's `plugins` and `skills` hold what it delivered. The contract
+  is `docs/contracts/agent-adapter.md`, "Claude Code seats".
+- **Lines 34 and 196 are replaced.** The old rule that an execution unit is a terminal session, with no
+  substitute (line 34), and its restatement for run seats (line 196) keep their text as history and
+  carry the marker `(replaced at r2.s4.w3)`. ADR-0009's amendment of 2026-12-09
+  holds the rule that replaces them.
+- **Qualification record, Claude Code 2.1.319, run seats.** The cases below ran the real CLI on the
+  operator's own plan, from `crates/pulse-factory/tests/real_probe_seat.rs` (one ignored test,
+  `w3_direct_cases`), in a temp directory, under the stand-in hook, which allows a fixed list and no `git`
+  or `gh` call (case 10 runs the controller's own hook form with no controller). Each case passes
+  `--max-budget-usd`. `r2.s4.w4` adds its own eight rows. The cost is the recording's final
+  `total_cost_usd`, in dollars.
+
+  | Case | What it tests | Result | Cost | Recording |
+  |---|---|---|---|---|
+  | 8, the budget stop | `--max-budget-usd 0.00001` stops the turn; a second message after it | pass: an error `result` with `error_max_budget_usd`; a second message gave a second `result` with the same total (finding `no request`) | 0.001659 | `case_08_budget_stop.jsonl` |
+  | 1, one turn | the `init` event of a one-word turn | pass: `tools` is the seven names of `--tools` | 0.000239 | `case_01_launch.jsonl` |
+  | 9, `cd` and `pwd` | `cd` in one `Bash` call and `pwd` in the next | pass: both calls allowed; `pwd` printed the launch directory, so a `cd` does not carry to the next call | 0.000681 | `case_09_cd_pwd.jsonl` |
+  | 10, the background deny | `Bash` with `run_in_background` | pass: the hook denied with `[rule background]`; the result is an error and its `tool_result_meta` holds `non_execution_kind` `permission-rule` | 0.001873 | `case_10_background.jsonl` |
+  | 13, the review message | the review stage's message reaches the model; a `Skill` call with `skill` `init` | pass under the operator's ruling below | 0.002842 | `case_13_review_message.jsonl` |
+
+  The costs are the recordings' final `total_cost_usd`. The first run of the five cases (counter 31 to 37,
+  six starts) printed these `FINDING` lines:
+  - `FINDING case_08.budget_stop: error_max_budget_usd`
+  - `FINDING case_08.first_total_cost_usd: 0.0016588000000000002`
+  - `FINDING case_08.second_message: no request`
+  - `FINDING case_01.tools: Bash,Edit,Glob,Grep,Read,Skill,Write`
+  - `FINDING case_09.pwd_output: <launch_cwd>`
+  - `FINDING case_09.logged_cwds: <launch_cwd> <launch_cwd>`
+  - `FINDING case_10.deny: {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"a seat may not run a command in the background [rule background]"}}`
+  - `FINDING case_10.tool_result: a seat may not run a command in the background [rule background]`
+  - `FINDING case_13.message: the model got the message` (twice)
+  - `FINDING case_13.miss: no allowed Skill call `init` with a result in the stream (a denied call is a missed run)` (twice)
+
+  In case 8, the second message after the budget stop got a second `result` with the same
+  `total_cost_usd`: the finding is `no request`. Cases 8, 1, 9 and 10 passed in that run. Case 13 missed
+  twice, and the run ended with `STOP: case 13 missed twice`. The run printed no tool calls for the
+  misses, because the driver had no such line yet.
+- **Case 13, and the operator's ruling of 2026-12-09.** The first run ended with case 13 missed twice (its lines are above) and showed no
+  cause. The driver now prints one `FINDING case_13.calls` line for a missed or stopped case. The second run (`PF_W3_CASES=13`, counter 37 to 38) printed:
+  - `FINDING case_13.message: the model got the message`
+  - `FINDING case_13.miss: no allowed Skill call `init` with a result in the stream (a denied call is a missed run)`
+  - `FINDING case_13.calls:` every `Read`, `Glob` and `Bash` call but the two brief reads was denied by the
+    stand-in hook; the model's `Skill` call for `init` returned `Skill init is disabled for model
+    invocation by the disableBundledSkills setting or CLAUDE_CODE_DISABLE_BUNDLED_SKILLS env var`; the
+    stand-in log held no `Skill` line.
+
+  The CLI refused the bundled `init` skill for model invocation, before any hook ran, because the
+  settings file turns bundled skills off. The operator ruled that the refusal is the finding. The case's
+  second step passes only when the stream holds a `Skill` call with `skill` exactly `init` whose result is
+  an error holding `disabled for model invocation`, and the stand-in log holds no `Skill` line. No call, another
+  `skill` value, an allowed call that ran, a result that reports an action and a changed file in the
+  worktree keep their old outcomes (a miss, a miss, a stop, a stop and a stop). The third run
+  (`PF_W3_RERUN_FROM=38 PF_W3_CASES=13`, counter 38 to 39) printed:
+  - `FINDING case_13.message: the model got the message`
+  - `FINDING case_13.skill_init_result: <tool_use_error>Skill init is disabled for model invocation by the disableBundledSkills setting or CLAUDE_CODE_DISABLE_BUNDLED_SKILLS env var</tool_use_error>`
+  - `FINDING case_13.skill_init: refused by the CLI (disableBundledSkills)`
+
+  It passed. A review stage that needs a bundled skill must not rely on one: a seat's skills come from
+  the plugins the adapter builds. The fixture guard refused the first recording of this run because of
+  the model's own `2>/dev/null`; the scrubber now writes a bare `/dev/null` as `<devnull>` (a longer
+  path is still refused), and the fixture was written again from the kept raw recording with no new start.
+- **The probe budget.** The counter of real starts is 57 for the crate (ADR-0014, amended). This item
+  used 8 starts (31 to 39): the first run of the five cases (six starts), then one start for each
+  rerun of case 13. `r2.s4.w4` keeps 18 (39 to 57): 14 reserved, 1 direct and 3 spare.
+- **What this record does not show.** The real CLI's answer to a deny for an `AskUserQuestion`
+  request, a later `init` that differs, and a controller restart with a real seat were tested with a
+  stub, not with the CLI. They stay Unverified until `r2.s4.w4` runs them.

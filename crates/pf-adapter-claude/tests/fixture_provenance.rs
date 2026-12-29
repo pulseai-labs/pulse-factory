@@ -169,3 +169,127 @@ fn the_replay_refuses_a_missing_file_a_missing_header_and_no_fixture_with_exit_2
         "an unknown pace"
     );
 }
+
+// ------------------------------------------------------------------ the seat's recordings
+
+/// Why a seat fixture's header is refused, if it is. A recording of the seat recorder carries
+/// `real_probe_seat`; the one synthetic file, `init-2.1.319`, carries `synthetic`; any other
+/// recorder, and `synthetic` on any other file, is refused. The header holds the same five fields
+/// as a chat header, its `cli_version` is the pin, its `case` is the file name, and its
+/// `body_sha256` is the hash of the body lines joined with a newline.
+fn seat_header_problem(name: &str, header: &serde_json::Value, body: &[&str]) -> Option<String> {
+    let h = &header["pf_fixture"];
+    let obj = h.as_object()?;
+    let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+    keys.sort();
+    if keys != ["body_sha256", "case", "cli_version", "recorded", "recorder"] {
+        return Some(format!("the header holds {keys:?}"));
+    }
+    if h["cli_version"] != pinned::CLI_VERSION {
+        return Some(format!("cli_version {} is not the pin", h["cli_version"]));
+    }
+    if h["case"] != name {
+        return Some(format!("case {} is not the file name {name}", h["case"]));
+    }
+    if !is_date(h["recorded"].as_str().unwrap_or("")) {
+        return Some("recorded is no date".to_string());
+    }
+    match (h["recorder"].as_str(), name) {
+        (Some("real_probe_seat"), n) if n != "init-2.1.319" => {}
+        (Some("synthetic"), "init-2.1.319") => {}
+        (other, _) => return Some(format!("recorder {other:?} is not allowed for {name}")),
+    }
+    if h["body_sha256"].as_str() != Some(&sha256_hex(body.join("\n").as_bytes())) {
+        return Some("body_sha256 is not the hash of the body".to_string());
+    }
+    None
+}
+
+fn header_of(name: &str, recorder: &str, body: &[&str]) -> serde_json::Value {
+    serde_json::json!({"pf_fixture": {
+        "cli_version": "2.1.319",
+        "recorded": "2026-12-09",
+        "recorder": recorder,
+        "case": name,
+        "body_sha256": sha256_hex(body.join("\n").as_bytes()),
+    }})
+}
+
+#[test]
+fn every_seat_header_names_its_recorder_the_pin_the_case_and_the_hash_of_its_body() {
+    for f in seat_fixtures() {
+        let text =
+            std::fs::read_to_string(seat_fixtures_dir().join(format!("{}.jsonl", f.name))).unwrap();
+        let body: Vec<&str> = text.lines().skip(1).filter(|l| !l.is_empty()).collect();
+        assert_eq!(
+            seat_header_problem(&f.name, &f.header, &body),
+            None,
+            "{}",
+            f.name
+        );
+        for (i, line) in body.iter().enumerate() {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert!(
+                v["to"] == "cli" || v["to"] == "host",
+                "{} line {}",
+                f.name,
+                i + 2
+            );
+            assert!(v["t_ms"].is_u64(), "{} line {}", f.name, i + 2);
+            assert!(v["msg"].is_object(), "{} line {}", f.name, i + 2);
+        }
+    }
+}
+
+#[test]
+fn provenance_refuses_the_wrong_recorder_for_a_seat_file() {
+    let body = ["{\"to\":\"host\",\"t_ms\":0,\"msg\":{}}"];
+    // The right headers pass.
+    for (name, recorder) in [
+        ("case_09_cd_pwd", "real_probe_seat"),
+        ("case_01_launch", "real_probe_seat"),
+        ("init-2.1.319", "synthetic"),
+    ] {
+        assert_eq!(
+            seat_header_problem(name, &header_of(name, recorder, &body), &body),
+            None
+        );
+    }
+    // A seat recording with the chat recorder, any other recorder, and `synthetic` on a
+    // recording are refused.
+    for (name, recorder) in [
+        ("case_09_cd_pwd", "real_probe_chat"),
+        ("case_09_cd_pwd", "synthetic"),
+        ("case_09_cd_pwd", "hand_written"),
+        ("init-2.1.319", "real_probe_seat"),
+        ("init-2.1.319", "real_probe_chat"),
+    ] {
+        assert!(
+            seat_header_problem(name, &header_of(name, recorder, &body), &body).is_some(),
+            "{name} with {recorder} must be refused"
+        );
+    }
+    // The pin, the case, the hash and the field set are checked too.
+    let mut wrong_pin = header_of("case_09_cd_pwd", "real_probe_seat", &body);
+    wrong_pin["pf_fixture"]["cli_version"] = "2.1.318".into();
+    assert!(seat_header_problem("case_09_cd_pwd", &wrong_pin, &body).is_some());
+    let wrong_case = header_of("case_08_budget_stop", "real_probe_seat", &body);
+    assert!(seat_header_problem("case_09_cd_pwd", &wrong_case, &body).is_some());
+    let other_body = ["{\"to\":\"host\",\"t_ms\":1,\"msg\":{}}"];
+    let right = header_of("case_09_cd_pwd", "real_probe_seat", &body);
+    assert!(seat_header_problem("case_09_cd_pwd", &right, &other_body).is_some());
+    let mut extra = header_of("case_09_cd_pwd", "real_probe_seat", &body);
+    extra["pf_fixture"]["note"] = "x".into();
+    assert!(seat_header_problem("case_09_cd_pwd", &extra, &body).is_some());
+}
+
+#[test]
+fn the_chat_checks_still_accept_the_chat_recorder_only() {
+    for f in all_fixtures() {
+        assert_eq!(
+            f.header["pf_fixture"]["recorder"], "real_probe_chat",
+            "{}",
+            f.name
+        );
+    }
+}

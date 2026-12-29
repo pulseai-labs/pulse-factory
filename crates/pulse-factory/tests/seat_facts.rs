@@ -157,6 +157,38 @@ fn seat_port_adds_every_setting_with_its_value() {
     assert_eq!(fake.launch_count(), 2);
 }
 
+#[test]
+fn a_stage_env_cannot_replace_the_controllers_hook() {
+    // C28: the hook and the key reach the adapter from the controller alone. A stage's own
+    // `env.PF_HOOK_CMD`, `env.PF_SESSION_KEY` or `env.PF_STATE_DIR` is overwritten.
+    let dir = tempfile::tempdir().unwrap();
+    let (p, _fake, plans) = port(dir.path(), facts(dir.path()));
+    let wt = dir.path().join("wt").display().to_string();
+    let report = dir.path().join("spine/work-u1").display().to_string();
+    let input = plan(
+        "implementer",
+        &[
+            ("report_dir", &report),
+            ("worktree", &wt),
+            ("own_branch", "work/u1"),
+            ("cwd", &wt),
+            ("env.PF_HOOK_CMD", "evil"),
+            ("env.PF_SESSION_KEY", "chosen-by-the-stage"),
+            ("env.PF_STATE_DIR", "/tmp/elsewhere"),
+        ],
+    );
+    p.launch(&input).unwrap();
+    let plans = plans.lock().unwrap();
+    let got = &plans[0].settings;
+    assert_eq!(got["env.PF_HOOK_CMD"], "'/bin/pf' hook");
+    assert_ne!(got["env.PF_SESSION_KEY"], "chosen-by-the-stage");
+    assert!(!got["env.PF_SESSION_KEY"].is_empty());
+    assert_eq!(
+        got["env.PF_STATE_DIR"],
+        dir.path().join("state").display().to_string()
+    );
+}
+
 fn lane_seed() -> Vec<RepeatSeed> {
     vec![RepeatSeed {
         id: "lane".into(),

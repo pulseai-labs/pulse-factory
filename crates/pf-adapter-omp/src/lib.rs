@@ -861,6 +861,10 @@ impl OmpAdapter {
                 "version": installed,
                 "binary_path": omp.display().to_string(),
                 "sha256": pf_engine::claim::sha256_hex(&binary),
+                "delivered": plugin::delivered(
+                    &argv::csv(setting(plan, "plugins").unwrap_or_default()),
+                    &argv::csv(setting(plan, "skills").unwrap_or_default()),
+                )?,
             }),
             settings: serde_json::to_value(&plan.settings).unwrap_or(Value::Null),
             run_binding: json!({

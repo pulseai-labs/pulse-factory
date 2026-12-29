@@ -8,7 +8,8 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::*;
-use serde_json::Value;
+use pf_adapter_claude::scrub;
+use serde_json::{Value, json};
 
 /// Every case of the qualification that was kept.
 const CASES: [&str; 23] = [
@@ -171,6 +172,10 @@ fn every_qualified_case_has_its_fixture_and_nothing_else_is_there() {
 fn every_fixture_parses_as_json_lines() {
     for entry in std::fs::read_dir(fixtures_dir()).unwrap().flatten() {
         let path = entry.path();
+        // The seat's recordings sit in `fixtures/seat/`: the seat section below reads them.
+        if path.is_dir() {
+            continue;
+        }
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
             text.ends_with('\n'),
@@ -304,4 +309,276 @@ fn artifact_ids_and_urls_are_only_the_placeholders() {
             });
         }
     }
+}
+
+// ------------------------------------------------------------------ the seat section
+
+/// The five direct recordings of `r2.s4.w3` and the synthetic `init`.
+const SEAT_FIXTURES: [&str; 6] = [
+    "case_01_launch",
+    "case_08_budget_stop",
+    "case_09_cd_pwd",
+    "case_10_background",
+    "case_13_review_message",
+    "init-2.1.319",
+];
+
+/// The chat rule on one message: no setup list is left, whatever its name.
+fn chat_rule_problem(msg: &Value) -> Option<String> {
+    let mut found = None;
+    walk(msg, &mut |key, value| {
+        if found.is_none()
+            && SETUP_LISTS.contains(&key)
+            && let Some(left) = non_empty_list(value)
+        {
+            found = Some(format!("`{key}` is not empty: it holds {left}"));
+        }
+    });
+    found
+}
+
+#[test]
+fn the_seat_directory_holds_only_the_known_fixtures() {
+    let names: Vec<String> = seat_fixtures().into_iter().map(|f| f.name).collect();
+    for name in &names {
+        assert!(
+            SEAT_FIXTURES.contains(&name.as_str()),
+            "fixtures/seat/{name}.jsonl is not a known seat fixture"
+        );
+    }
+    assert!(
+        names.contains(&"init-2.1.319".to_string()),
+        "the synthetic init is there"
+    );
+    // The chat checks read the top level only: no chat check reads a seat file.
+    let chat: Vec<String> = all_fixtures().into_iter().map(|f| f.name).collect();
+    assert!(chat.iter().all(|n| !SEAT_FIXTURES.contains(&n.as_str())));
+}
+
+#[test]
+fn every_seat_fixture_parses_and_leaks_nothing() {
+    for f in seat_fixtures() {
+        let text =
+            std::fs::read_to_string(seat_fixtures_dir().join(format!("{}.jsonl", f.name))).unwrap();
+        assert!(text.ends_with('\n'), "{}: ends with a newline", f.name);
+        for (i, line) in text.lines().enumerate() {
+            serde_json::from_str::<Value>(line)
+                .unwrap_or_else(|e| panic!("{} line {}: {e}", f.name, i + 1));
+            // The chat's check on each line, then the seat rule on each message.
+            if let Some(why) = leak(line) {
+                panic!("{} line {}: {why}", f.name, i + 1);
+            }
+        }
+        for block in joined_blocks(&f.body) {
+            if let Some(why) = leak(&block) {
+                panic!(
+                    "{}: a content block with its deltas joined holds {why}",
+                    f.name
+                );
+            }
+        }
+        for (_, msg) in &f.body {
+            if let Some(why) = scrub::seat_problem(msg) {
+                panic!("{}: {why}", f.name);
+            }
+            // The chat rule holds too, except the empty-list check on the four kept lists.
+            let mut copy = msg.clone();
+            walk_mut_kept(&mut copy);
+            if let Some(why) = chat_rule_problem(&copy) {
+                panic!("{}: {why}", f.name);
+            }
+        }
+    }
+}
+
+/// Drop the four kept lists from a copy, so the chat's empty-list check skips them.
+fn walk_mut_kept(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            for k in scrub::SEAT_KEPT {
+                o.remove(k);
+            }
+            o.values_mut().for_each(walk_mut_kept);
+        }
+        Value::Array(a) => a.iter_mut().for_each(walk_mut_kept),
+        _ => {}
+    }
+}
+
+/// One init-shaped message that is clean, then changed by `edit`.
+fn init_with(edit: impl FnOnce(&mut Value)) -> Value {
+    let mut init = json!({
+        "type": "system",
+        "subtype": "init",
+        "cwd": "<launch_cwd>",
+        "tools": ["Bash"],
+        "mcp_servers": [],
+        "slash_commands": ["init", "pf-seat-probe:canary"],
+        "terminal_slash_commands": [],
+        "apiKeySource": "none",
+        "agents": ["Plan"],
+        "skills": ["pf-seat-probe:canary"],
+        "plugins": [{"name": "pf-seat-probe", "path": "<outside>/launch/plugins/pf-seat-probe", "version": "0.0.1"}],
+    });
+    edit(&mut init);
+    init
+}
+
+fn text_msg(text: &str) -> Value {
+    json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": text}]}})
+}
+
+#[test]
+fn the_seat_rule_refuses_each_listed_leak() {
+    assert_eq!(
+        scrub::seat_problem(&init_with(|_| {})),
+        None,
+        "the clean init"
+    );
+    let refused: Vec<(&str, Value)> = vec![
+        (
+            "a non-built-in slash command",
+            init_with(|i| i["slash_commands"] = json!(["init", "my-own"])),
+        ),
+        (
+            "a non-built-in agent",
+            init_with(|i| i["agents"] = json!(["my-agent"])),
+        ),
+        (
+            "a non-probe skill",
+            init_with(|i| i["skills"] = json!(["ossify:work-item"])),
+        ),
+        (
+            "a non-probe plugin",
+            init_with(|i| i["plugins"] = json!([{"name": "ossify", "version": "1"}])),
+        ),
+        (
+            "an mcp server",
+            init_with(|i| i["mcp_servers"] = json!([{"name": "x"}])),
+        ),
+        (
+            "a terminal slash command",
+            init_with(|i| i["terminal_slash_commands"] = json!(["color"])),
+        ),
+        (
+            "an account block",
+            init_with(|i| i["account"] = json!({"email_like": "x"})),
+        ),
+        (
+            "another apiKeySource",
+            init_with(|i| i["apiKeySource"] = json!("ANTHROPIC_API_KEY")),
+        ),
+        (
+            "a home path in a tool result",
+            text_msg("it is /home/dev/x"),
+        ),
+        ("a path off any prefix list", text_msg("see /etc/hosts now")),
+        (
+            "a path off any prefix list, deeper",
+            text_msg("see /opt/x/y now"),
+        ),
+        ("a path inside PATH", text_msg("PATH=/opt/x/y:/z")),
+        ("a path after =", text_msg("cwd=/etc/x")),
+        (
+            "a path after : in JSON text",
+            text_msg("{\"path\":\"/etc/x\"}"),
+        ),
+        ("a file URL", text_msg("open file:///etc/x")),
+        ("a file URL in capitals", text_msg("open FILE:///etc/x")),
+        ("a file URL in mixed case", text_msg("open File:///etc/x")),
+        // With a host, a URL that was cut would hide the path: only the `file` rule keeps it.
+        (
+            "a file URL with a host",
+            text_msg("open file://localhost/etc/x"),
+        ),
+        (
+            "a file URL with a host, in capitals",
+            text_msg("open FILE://localhost/etc/x"),
+        ),
+        (
+            "a path after a URL, `,`",
+            text_msg("https://a.b/c,/etc/hosts"),
+        ),
+        (
+            "a path after a URL, `:`",
+            text_msg("https://a.b/c:/etc/hosts"),
+        ),
+        (
+            "a path after the authority, `,`",
+            text_msg("https://a.b,/etc/hosts"),
+        ),
+        (
+            "a path after the authority, `;`",
+            text_msg("https://a.b;/etc/hosts"),
+        ),
+        (
+            "a path after the authority, `\"`",
+            text_msg("https://a.b\"/etc/hosts"),
+        ),
+        (
+            "a path after the authority, `=`",
+            text_msg("https://a.b=/etc/hosts"),
+        ),
+        (
+            "a path after the authority, a space",
+            text_msg("https://a.b /etc/hosts"),
+        ),
+        (
+            "a URL query that holds a path",
+            text_msg("https://a.b/c?next=/x/y"),
+        ),
+        (
+            "a path after a placeholder path",
+            text_msg("<launch_cwd>/sub:/etc/x"),
+        ),
+    ];
+    for (what, msg) in &refused {
+        assert!(
+            scrub::seat_problem(msg).is_some(),
+            "the seat rule passed {what}: {msg}"
+        );
+    }
+}
+
+#[test]
+fn the_seat_rule_passes_the_recorded_shapes() {
+    // The case-13 message line, as the driver renders it and the scrubber writes it.
+    let message = "/review pf-probe/sandbox work/probe previous: <outside>/out/u13/review-prev.md \
+         Read <outside>/briefs/common.md, then <outside>/briefs/review.md, and follow them. \
+         Work item: u13. Worktree: <launch_cwd>. Branch: work/probe. Forge repo: pf-probe/sandbox. \
+         OUT: <outside>/out/u13. Review file: <outside>/out/u13/review.md. \
+         Stop file: <outside>/out/u13/stop.";
+    for text in [
+        message,
+        "<launch_cwd>/sub",
+        "<launch_cwd>/sub/x",
+        "<outside>/out/u1/review.md",
+        "https://example.com/x",
+        "https://h:8080/a/b",
+        "https://a.b/c?x=1",
+        "/init",
+        "/review",
+    ] {
+        assert_eq!(scrub::path_leak(text), None, "{text}");
+        assert_eq!(scrub::seat_problem(&text_msg(text)), None, "{text}");
+    }
+}
+
+#[test]
+fn the_chat_rule_and_the_seat_rule_apart() {
+    // A kept `skills` fails the chat rule and passes the seat rule.
+    let msg = init_with(|_| {});
+    assert!(
+        chat_rule_problem(&msg).is_some(),
+        "the chat rule empties every list"
+    );
+    assert_eq!(scrub::seat_problem(&msg), None);
+    // Without the four kept lists the chat rule passes too.
+    let mut stripped = msg.clone();
+    walk_mut_kept(&mut stripped);
+    assert_eq!(chat_rule_problem(&stripped), None);
+    // A chat fixture with a kept `skills` is refused by the chat checks, which read the top level
+    // only: the file would hold a list that the chat rule never allows.
+    let chat_msg = json!({"type": "system", "subtype": "init", "skills": ["pf-seat-probe:canary"]});
+    assert!(chat_rule_problem(&chat_msg).is_some());
 }
