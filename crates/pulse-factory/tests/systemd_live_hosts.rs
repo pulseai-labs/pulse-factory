@@ -71,22 +71,23 @@ fn property(unit: &str, name: &str) -> String {
         .to_string()
 }
 
-/// The `.service` units of a name pattern that exist in the user manager, loaded or failed.
+/// The `.service` units of a name pattern that exist in the user manager, loaded or failed. A
+/// `systemctl` that fails panics, so "no units" is never read from a listing that did not run.
 fn units(pattern: &str) -> Vec<String> {
-    sctl(&[
+    let (ok, out) = sctl(&[
         "list-units",
         "--all",
         "--plain",
         "--no-legend",
         "--no-pager",
         pattern,
-    ])
-    .1
-    .lines()
-    .filter_map(|l| l.split_whitespace().next())
-    .filter(|u| u.ends_with(".service"))
-    .map(str::to_string)
-    .collect()
+    ]);
+    assert!(ok, "systemctl --user list-units {pattern} failed");
+    out.lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|u| u.ends_with(".service"))
+        .map(str::to_string)
+        .collect()
 }
 
 fn alive(pid: u32) -> bool {
@@ -423,10 +424,10 @@ fn systemd_live_a_restart_of_the_controller_keeps_the_seat_and_rebinds_it() {
 #[ignore = "systemd_live: needs a systemd user manager"]
 fn systemd_live_a_kill_of_the_whole_host_unit_leaves_no_exit_file_and_parks_the_seat() {
     // C16 against a real manager: a gone unit with no exit file reads as "ended, cause unknown",
-    // never as survived. `systemctl kill` has `--kill-whom=all` by default, but whether it also ends
-    // the `ExecStopPost=` step depends on the manager: on the CI image of 2026-12-14 the step outlives
-    // the kill and writes its exit file. So the test makes the exit directory read-only for the kill:
-    // the step cannot write, and the case C16 names is left on every manager.
+    // never as survived. `systemctl kill` has `--kill-whom=all` by default, but it does not end the
+    // `ExecStopPost=` step on every host: on the CI image of 2026-12-14 the step outlives the kill and
+    // writes its exit file (the cause is not known). So the test makes the exit directory read-only
+    // for the kill: the step cannot write, and the case C16 names is left on every host.
     let mut live = Live::new();
     live.start_controller();
     let (_pid, unit) = live.seat();
