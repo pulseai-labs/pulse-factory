@@ -21,7 +21,7 @@ mod common;
 mod settle_rig;
 
 use std::cell::Cell;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -71,22 +71,23 @@ fn property(unit: &str, name: &str) -> String {
         .to_string()
 }
 
-/// The `.service` units of a name pattern that exist in the user manager, loaded or failed.
+/// The `.service` units of a name pattern that exist in the user manager, loaded or failed. A
+/// `systemctl` that fails panics, so "no units" is never read from a listing that did not run.
 fn units(pattern: &str) -> Vec<String> {
-    sctl(&[
+    let (ok, out) = sctl(&[
         "list-units",
         "--all",
         "--plain",
         "--no-legend",
         "--no-pager",
         pattern,
-    ])
-    .1
-    .lines()
-    .filter_map(|l| l.split_whitespace().next())
-    .filter(|u| u.ends_with(".service"))
-    .map(str::to_string)
-    .collect()
+    ]);
+    assert!(ok, "systemctl --user list-units {pattern} failed");
+    out.lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|u| u.ends_with(".service"))
+        .map(str::to_string)
+        .collect()
 }
 
 fn alive(pid: u32) -> bool {
@@ -422,21 +423,38 @@ fn systemd_live_a_restart_of_the_controller_keeps_the_seat_and_rebinds_it() {
 #[test]
 #[ignore = "systemd_live: needs a systemd user manager"]
 fn systemd_live_a_kill_of_the_whole_host_unit_leaves_no_exit_file_and_parks_the_seat() {
-    // C16 against a real manager: `systemctl kill` has `--kill-whom=all` by default, so it kills the
-    // `ExecStopPost=` step too, and no exit file is written. A gone unit with no exit file reads as
-    // "ended, cause unknown", never as survived.
+    // C16 against a real manager: a gone unit with no exit file reads as "ended, cause unknown",
+    // never as survived. `systemctl kill` has `--kill-whom=all` by default, but it does not end the
+    // `ExecStopPost=` step on every host: on the CI image of 2026-12-14 the step outlives the kill and
+    // writes its exit file (the cause is not known). So the test makes the exit directory read-only
+    // for the kill: the step cannot write, and the case C16 names is left on every host.
     let mut live = Live::new();
     live.start_controller();
     let (_pid, unit) = live.seat();
     live.stop_controller();
 
+    let exit_file = pf_host::names::exit_path(&live.rig.state, &unit);
+    let exits = exit_file.parent().unwrap().to_path_buf();
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&exits)
+        .unwrap();
+    std::fs::set_permissions(&exits, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let probe = exits.join("probe");
+    assert!(
+        std::fs::write(&probe, "").is_err(),
+        "a read-only {} still takes a file (does the test run as root?)",
+        exits.display()
+    );
     let (ok, _) = sctl(&["kill", "-s", "KILL", &format!("{unit}.service")]);
     assert!(ok, "systemctl kill of {unit} failed");
     live.rig
         .wait_for("the host unit to end", Duration::from_secs(30), || {
             !live.host_units().contains(&format!("{unit}.service"))
         });
-    let exit_file = pf_host::names::exit_path(&live.rig.state, &unit);
+    // A gone unit has run its `ExecStopPost=` step to the end, so the directory can open again.
+    std::fs::set_permissions(&exits, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(
         !exit_file.exists(),
         "an exit file exists: {}",
