@@ -11,7 +11,7 @@
 - Release 1, exit criterion 2: a reply in the app comes from a real Claude Code session in the
   project's worktree on draco-desk, with its cost. The operator chats with an agent (ADR-0002's
   vocabulary), so the engine needs a way to hold a chat that is not a run seat.
-- ADR-0011's agent port serves run seats. Its rule "Execution units are interactive terminal
+- ADR-0011's agent port serves run seats. Its rule "Execution units are interactive terminal (replaced at r2.s4.w3)
   sessions" fits a seat that works alone for hours. A chat needs different things: every text delta
   as it streams, approvals and questions the operator answers, a message sent during a turn, live
   changes of model, effort and permission mode, the cost of each turn, and a resume of the same
@@ -351,3 +351,20 @@ process ran: the checks read the recordings.
   The `resume` recording has one plain turn.
 - That a later CLI keeps `model_usage_since_last_result`. Without it, a resumed process's first turn is
   charged the carried total again. The next qualification must record the field.
+
+## Amendment, 2026-12-09 (`r2.s4.w3`, Proposed): the crate serves the chat port and the agent port
+
+**Status: Proposed; ruled by the operator on 2026-12-09.** It takes effect when the code that builds
+it lands, and that work's close marks it Accepted. It goes with ADR-0011's amendment of 2026-12-09.
+
+- **One crate, two ports.** `pf-adapter-claude` keeps `ClaudeChat`, the chat port's adapter, and gains
+  `ClaudeSeat`, the agent port's adapter for a run seat (ADR-0011, amended). The chat code, the CLI
+  pin and the chat contract do not change. The two adapters share the crate's decoder, resolver and
+  scrubbers.
+- **The old rule, stated as replaced.** The Context's quotation of ADR-0011's rule (line 14) keeps its
+  text as history and carries the marker `(replaced at r2.s4.w3)`. ADR-0009's amendment of
+  2026-12-09 holds the rule that replaces it.
+- **The probe budget is 57 processes.** The crate's counter of real Claude Code starts, which every
+  recorder in the crate shares, has a limit of 57 processes. A start reserves one before it spawns,
+  and a reservation past the limit starts nothing. The chat recorder keeps its ignored cases. The seat
+  recorder uses the same counter.

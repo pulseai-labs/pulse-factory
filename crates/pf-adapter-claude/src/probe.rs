@@ -13,7 +13,10 @@ use std::time::{Duration, Instant};
 /// The most real processes, in total. It was 30. The operator raised it to 31 (ruling, 2026-11-10,
 /// case 20 only): case 20's 30th process produced no recording, because the scrub guard refused the
 /// skill's own text, and that one case may run once more. No other case spends the 31st.
-pub const LIMIT: u32 = 31;
+///
+/// It is now 57, 26 more than 31, for the Claude Code seat's qualification in `r2.s4`: 7 direct
+/// starts in `r2.s4.w3` and 19 in `r2.s4.w4`.
+pub const LIMIT: u32 = 57;
 
 /// The model every probe uses.
 pub const PROBE_MODEL: &str = "haiku";

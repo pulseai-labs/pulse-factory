@@ -403,8 +403,93 @@ reads these keys and ignores the rest:
 | `remote`, `default_branch` | The remote to read, and the branch of it that a push must not move. The controller adds them. |
 | `repo` | The declared repo for `Push` events. The workflow file does not admit this key. The controller adds it. |
 | `thinking` | An optional reasoning level. The workflow file does not admit this key. The controller adds it. |
+| `max_budget_cents` | The Claude Code adapter only. The seat's spend cap in whole cents (1 to 100000), passed as `--max-budget-usd`. A plan with no value is refused: no seat launches without a cap. |
+| `run_dir` | The Claude Code adapter only. The run's directory. The adapter writes the seat's launch directory under it. The controller adds it. |
 
 An adapter documents any other key it reads. It does not change the meaning of a key above.
+
+## Claude Code seats
+
+`pf-adapter-claude` serves this port as well as the chat port. `ClaudeSeat` runs a seat as the pinned
+Claude Code CLI, headless over stream-json, in a session host with the pipes transport. The nine
+duties and the tenth (deliver a skill set) are the same ones OMP has. This section lists what is
+different. Qualified CLI version: 2.1.319 (ADR-0011's qualification record).
+
+**The launch.** The adapter checks the plan in this order: `cwd` is a directory, `run_dir`, the model
+and `thinking`, `max_budget_cents`, `env.PF_HOOK_CMD`, the environment, the briefs, the first
+`message`. Each refusal names the key. It resolves the binary against the pin, writes the launch
+directory (`<run_dir>/claude-seats/<unit>/<session uuid>/`), builds the plugins, builds the push
+watch, and asks the host service for a `seat` session with `session_key` `<run_id>/<unit_id>`, the
+pipes transport and `resume {"kind":"none"}`. It then writes the first message to the child's input as
+a stream-json user message, and waits for the `init` event.
+
+**The command line.** `--print --input-format stream-json --output-format stream-json --verbose
+--include-hook-events --permission-mode bypassPermissions --model <model> [--effort <level>]
+--max-budget-usd <cap> --setting-sources= --settings <launch dir>/settings.json --strict-mcp-config
+--mcp-config <launch dir>/mcp.json --plugin-dir <launch dir>/plugins/<name>… --tools
+Bash,Read,Edit,Write,Glob,Grep,Skill [--append-system-prompt <briefs>] --session-id <uuid>`. The
+`--tools` list holds no ask tool, no subagent tool and no self-wake tool. The briefs are read from the
+`brief` paths and passed in the one argument; a brief that is missing, or briefs that pass 100 KiB,
+refuse the launch.
+
+**The settings file.** The adapter writes it for each launch. Its fixed values: a `PreToolUse` hook
+on every tool with `onFailure: "block"` and a timeout of 135 s (the hook waits at most 120 s for a
+controller), `disableBundledSkills`, `disableSkillShellExecution`, `disableClaudeAiConnectors`,
+`autoMemoryEnabled: false`, every built-in plugin off in `enabledPlugins`, empty commit and PR
+attribution, `skipDangerousModePermissionPrompt`, and `skillOverrides` that turn `design` and
+`doctor` off. `--setting-sources=` loads no other settings file. The MCP file lists no server.
+
+**The environment.** The host clears the child's environment, so the adapter builds it: the names of
+a fixed list of 24 inherited names (the OMP adapter's list), then each `env.<NAME>` setting whose name
+matches `[A-Z0-9_]+` and is not reserved (`PF_HOOK_CMD`, `PF_SESSION_KEY` and `PF_STATE_DIR` pass;
+`PF_SESSION_KEY` travels as a secret), then four names only the adapter sets: `DISABLE_AUTOUPDATER`,
+`CLAUDE_CODE_ARTIFACT`, `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR` (a `cd` in one `Bash` call does not
+change the working directory of the next) and `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`. No API key
+passes. A stage's `env.*` setting cannot replace the controller's `PF_HOOK_CMD`.
+
+**The init check.** Every `init` event of the session, the first and every later one, is checked
+against what the adapter delivered. `tools` equals the seven names; `mcp_servers` is empty; every
+`skills` entry is `<plugin>:<skill>` of a delivered skill; `plugins` equal the delivered plugins by
+name and version; `claude_code_version` is the pinned version; `permissionMode` is
+`bypassPermissions`; `apiKeySource` is `none`. A difference at launch stops the host's process group
+and refuses the launch with the field named. A difference later stops the group and ends the session.
+
+**The plugin build.** The adapter does not pass a pinned plugin directory to the CLI. It builds a copy
+in the launch directory from an allow-list: `skills/`, `bin/` and `lib/` are copied; `agents/`,
+`commands/`, `omp/` and `tests/` are left out; the `SKILL.md` of a skill the stage did not declare is
+left out; the new manifest holds the name, the version and a description only. It refuses a plugin
+with `mcpServers`, `hooks` or `monitors` in its manifest, a root entry it does not know, a symlink, a
+skill with a `hooks` key in its front matter, a declared skill that no plugin holds, and a skill name
+with `*` (skills are declared by exact name). The record's `runtime.delivered` lists each plugin
+as `{name, version, source, sha256}` (`source` is the pinned directory; `sha256` is the hash of the
+built copy by the rule of `pf_workflow::pin`) and each skill as `<plugin>:<skill>`.
+
+**The session.** The adapter has no thread. Each call of the port reads the host's output from its
+cursor first, so the controller's ticks drive the reading. A `result` event ends the turn and gives
+the turn's usage (`total_cost_usd` in millionths of a dollar). `deliver` writes one user message to
+an idle seat, and is `Failed` for a seat that is not idle. `interrupt` writes an interrupt control
+request to a working seat and does nothing to an idle one. An error `result` is a turn end too: its
+subtype (for example `error_max_budget_usd`, the budget stop) goes to the adapter's log, and the
+controller's nudge decides what follows. An inbound `can_use_tool` request, for a tool or for a
+question, gets one control response with `behavior` `deny`; any other inbound control request gets
+an error response. A seat never allows a prompt. A `rebind` reads on from the acknowledged cursor
+with the state, the usage and the push position kept; a gone host is `Lost`. The stall rule, the
+450-character redacted tail and the 500-character reason cut are the OMP adapter's.
+
+**Push events.** The adapter feeds each `Bash` call and its result to the push watch of
+`pf-adapter-push` (see "Push events" above). The exit code of a call comes from its result: an
+interrupted call has none; an `is_error` result gives the number after `Exit code ` at the start of its
+text, or `1`; any other result is `0`. A call whose result carries `non_execution_kind` in its
+`tool_result_meta` never ran (the hook denied it), so it gives no event.
+
+**What it refuses.** `apply_rules` with prompts on is refused (a seat runs with prompts off).
+`resolve_plugin` is refused: a Claude Code seat builds its plugins from the controller's pinned
+copies and resolves none by name. `answer_dialog` answers `Unknown`: the CLI shows no launch dialog.
+
+**Known behaviour of the pinned CLI.** With `disableBundledSkills`, the CLI refuses a model call of a
+built-in skill (for example `Skill` `init`) with an error result ("disabled for model invocation")
+before any hook runs. That refusal is the intended effect of the setting (ADR-0011, qualification
+record).
 
 ## Before you ship an adapter
 

@@ -823,8 +823,10 @@ name = "pf-adapter-claude"
 version = "0.1.0"
 dependencies = [
  "pf-adapter-fake",
+ "pf-adapter-push",
  "pf-engine",
  "pf-host",
+ "pf-workflow",
  "serde",
  "serde_json",
  "tempfile",

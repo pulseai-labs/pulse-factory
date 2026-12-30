@@ -257,7 +257,7 @@ pub fn argv(spec: &ChatOpen, session_id: &str) -> Vec<String> {
 
 /// The names an agent's environment map may not set: the chat runtime's own, Pulse Factory's, and
 /// the Orca and herdr tokens.
-fn reserved(name: &str) -> bool {
+pub(crate) fn reserved(name: &str) -> bool {
     ["ANTHROPIC_", "CLAUDE_CODE_", "PF_", "ORCA_", "HERDR_"]
         .iter()
         .any(|p| name.starts_with(p))

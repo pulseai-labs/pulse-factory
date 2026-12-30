@@ -21,7 +21,33 @@ pub struct Fixture {
 }
 
 pub fn load_fixture(name: &str) -> Fixture {
-    let path = fixtures_dir().join(format!("{name}.jsonl"));
+    load_fixture_from(&fixtures_dir(), name)
+}
+
+/// The seat's fixtures: `fixtures/seat/`.
+pub fn seat_fixtures_dir() -> PathBuf {
+    fixtures_dir().join("seat")
+}
+
+/// Every fixture of `fixtures/seat/`, by file name.
+pub fn seat_fixtures() -> Vec<Fixture> {
+    let mut names: Vec<String> = std::fs::read_dir(seat_fixtures_dir())
+        .unwrap()
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            n.strip_suffix(".jsonl").map(str::to_string)
+        })
+        .collect();
+    names.sort();
+    names
+        .iter()
+        .map(|n| load_fixture_from(&seat_fixtures_dir(), n))
+        .collect()
+}
+
+pub fn load_fixture_from(dir: &Path, name: &str) -> Fixture {
+    let path = dir.join(format!("{name}.jsonl"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut lines = text.lines().filter(|l| !l.is_empty());
     let header: Value = serde_json::from_str(lines.next().expect("a header")).unwrap();

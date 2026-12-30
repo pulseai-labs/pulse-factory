@@ -32,6 +32,13 @@ The host reads one JSON file, given by `--record`. It takes its SHA-256 as the r
 | `env` | object of strings | The whole environment of the child, apart from its secret variables. The host adds nothing else: the child does not inherit the host's environment. |
 | `transport` | object | `{"kind":"pipes"}`, or `{"kind":"pty","rows":R,"cols":C}`. The strings `"pipes"` and `"pty"` (24 by 80) are also read. |
 
+The controller's launch record (ADR-0003) also holds `plugins` and `skills`: what the session's adapter
+delivered. The adapter returns them to the host service in `runtime.delivered`, as `{plugins: [{name,
+version, source, sha256}…], skills: [string…]}`. The service takes `delivered` out of `runtime` and
+writes its `plugins` and `skills` into the record's own fields, so no `delivered` stays in `runtime`.
+A session with none (a chat, a terminal, the paper adapter) has `[]` for both. A `delivered` of any
+other shape fails the launch before the service writes a record. The host does not read these fields.
+
 On pipes the child's standard input and output are pipes, and its error output goes to the host's
 own error output (the unit's journal under systemd, nowhere under the detached launcher). Only the
 standard output is the session's output. On a PTY the output is the terminal's, with its own line

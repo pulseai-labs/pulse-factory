@@ -3,7 +3,7 @@
 - **Status:** Accepted, 2026-11-05, at the Release 0 close
 - **Date:** 2026-10-25
 - **Amended:** 2026-11-07, at `r1.s2.w2`: the operator's paired devices act as the operator, and "no
-  headless or API execution" now means no execution beyond the API allowlist. Nothing else above
+  headless or API execution" now means no execution beyond the API allowlist. Nothing else above (replaced at r2.s4.w3)
   changes.
 - **Amended:** 2026-11-09, at `r1.s4.w1`: a device reads requests and answers, clears and acks with a
   confirm code, taking the claim as it acts; the claim is one for the whole store.
@@ -11,7 +11,7 @@
 ## Context
 - The first build supports one operator, one Linux host and a Mac client.
 - One logical control authority serializes admissions. Authority transfer is fenced.
-- Execution units are interactive terminal sessions of existing coding agents, with no headless or
+- Execution units are interactive terminal sessions of existing coding agents, with no headless or (replaced at r2.s4.w3)
   API substitute.
 - The default concurrency is 2 model sessions plus 1 cold build, because of the host's NVMe write
   budget.
@@ -28,7 +28,7 @@
   - admissions serialize at commit.
 - **Capacity:** at most 2 model sessions plus 1 cold build at once by default, set in the workflow
   settings.
-- **No headless or API execution.**
+- **No headless or API execution.** (replaced at r2.s4.w3)
 
 ## Consequences
 - An operator who opens a second session must claim again there. The new claim fences out the old
@@ -44,7 +44,7 @@ ADR-0012 adds paired devices.
   identity beyond its row in the store (ID, name, last-seen). The operator's OS user remains the
   trust for the socket (ADR-0001), and the operator's authority reaches a device only through
   `pulse-factory device pair`, which a seat cannot run (ADR-0005, amended).
-- **No headless or API execution.** The line "No headless or API execution" stays, and its meaning
+- **No headless or API execution.** The line "No headless or API execution" stays, and its meaning (replaced at r2.s4.w3)
   is now exact: the API starts no execution. A device calls only the verbs on the allowlist
   (`project_add`, `project_list`, `project_remove`). Those verbs launch no seat and change no run.
   There is no `arm`, `claim`, `answer`, `clear`, `ack` or `halt` for a device. A later verb on the
@@ -94,3 +94,21 @@ it lands, and that work's close marks it Accepted. It goes with ADR-0005's amend
   next one. A removed project's grant is not live.
 - Revisit the claim's scope when a server has a second operator, or when a project's claim must go to
   a session outside Pulse Factory.
+
+## Amendment, 2026-12-09 (`r2.s4.w3`, Proposed): a session runs through the harness's own CLI
+
+**Status: Proposed; ruled by the operator on 2026-12-09.** It takes effect when the code that builds
+it lands, and that work's close marks it Accepted. It goes with ADR-0011's amendment of 2026-12-09.
+
+- **The rule.** A session runs through the harness's own CLI, on the operator's own plan or key. Whether
+  the CLI runs in a terminal or headless is the adapter's choice, and the agent port's contract states
+  it for each adapter. No SDK worker and no direct model API call replaces the harness. What the rule
+  forbids is unchanged: a program that talks to a model without the harness.
+- **Replaced sites.** The old rule is stated four times above, in the header's amendment note, the
+  Context, the Decision and the amendment of 2026-11-07. Each of those lines keeps its text as
+  history and carries the marker `(replaced at r2.s4.w3)`. This amendment's rule is the one that
+  holds.
+- **Why.** A Claude Code seat (ADR-0011's amendment of 2026-12-09) runs headless over stream-json,
+  under the same hook, the same rule sets and the same launch record as an OMP seat. The old wording
+  tied the rule to one way of running the CLI. The operator's claim, the allowlist of API hosts and the
+  rule that the harness is the operator's own do not change.

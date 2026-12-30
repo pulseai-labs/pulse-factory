@@ -1,6 +1,6 @@
 [package]
 name = "pf-adapter-claude"
-description = "The Claude Code chat adapter behind the chat port: a managed, pinned CLI driven headless over stream-json."
+description = "The Claude Code adapter behind the chat port and the agent port: a managed, pinned CLI driven headless over stream-json."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,12 @@ publish.workspace = true
 name = "pf-claude-replay"
 path = "src/bin/pf-claude-replay.rs"
 
+[[bin]]
+name = "pf-seat-stand-in"
+path = "src/bin/pf-seat-stand-in.rs"
+
 [dependencies]
+pf-adapter-push = { path = "../pf-adapter-push" }
 pf-engine = { path = "../pf-engine" }
 serde.workspace = true
 serde_json.workspace = true
@@ -20,4 +25,5 @@ tokio = { workspace = true, features = ["sync"] }
 [dev-dependencies]
 pf-adapter-fake = { path = "../pf-adapter-fake" }
 pf-host = { path = "../pf-host" }
+pf-workflow = { path = "../pf-workflow" }
 tempfile.workspace = true

@@ -13,10 +13,19 @@ fn argv_holds_each_flag_of_the_adr() {
     let a = adapter(dir.path(), omp);
     let work = dir.path().join("work");
     std::fs::create_dir(&work).unwrap();
+    // The launch hashes each plugin directory for the record, so the directories exist.
+    let (ossify, other) = (
+        dir.path().join("plugins/ossify"),
+        dir.path().join("plugins/other"),
+    );
+    for d in [&ossify, &other] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let plugins = format!("{},{}", ossify.display(), other.display());
     let plan = plan(
         &work,
         &[
-            ("plugins", "/plugins/ossify,/plugins/other"),
+            ("plugins", plugins.as_str()),
             ("skills", "run-spine,work-item"),
             ("thinking", "low"),
         ],
@@ -36,7 +45,7 @@ fn argv_holds_each_flag_of_the_adr() {
     assert!(argv.contains(&"--no-rules".to_string()));
     assert_eq!(
         value_of("--plugin-dir"),
-        vec!["/plugins/ossify".to_string(), "/plugins/other".to_string()],
+        vec![ossify.display().to_string(), other.display().to_string()],
         "one --plugin-dir for each pinned plugin"
     );
     assert!(argv.contains(&"--skills=run-spine,work-item".to_string()));
@@ -246,4 +255,61 @@ fn a_plugin_that_brings_an_mcp_server_refuses_the_launch_before_anything_starts(
         matches!(&err, AgentError::Refused(why) if why.contains(".mcp.json")),
         "{err:?}"
     );
+}
+
+#[test]
+fn the_record_lists_the_plugin_dirs_and_the_skill_globs() {
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = common::hosts::TestHosts::owned();
+    let a = adapter_over(
+        dir.path(),
+        stub_omp(dir.path(), "18.11.3", STUB_STARTS_A_TURN),
+        hosts.clone(),
+    );
+    let work = dir.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    // A plugin with a manifest, a nested file and an executable, and one with no manifest.
+    let ossify = dir.path().join("plugins/ossify");
+    std::fs::create_dir_all(ossify.join(".claude-plugin")).unwrap();
+    std::fs::create_dir_all(ossify.join("skills/close")).unwrap();
+    std::fs::write(
+        ossify.join(".claude-plugin/plugin.json"),
+        r#"{"name":"ossify","version":"1.45.17"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        ossify.join("skills/close/SKILL.md"),
+        "---\nname: close\n---\n",
+    )
+    .unwrap();
+    let bare = dir.path().join("plugins/bare");
+    std::fs::create_dir_all(&bare).unwrap();
+    std::fs::write(bare.join("note.txt"), "x").unwrap();
+    let plugins = format!("{},{}", ossify.display(), bare.display());
+    a.launch(&plan(
+        &work,
+        &[("plugins", plugins.as_str()), ("skills", "run-*, close")],
+    ))
+    .expect("the launch succeeds");
+    let launches = hosts.launches.lock().unwrap();
+    let delivered = &launches[0].runtime["delivered"];
+    let list = delivered["plugins"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["name"], "ossify");
+    assert_eq!(list[0]["version"], "1.45.17");
+    assert_eq!(list[0]["source"], ossify.display().to_string());
+    assert_eq!(list[1]["name"], "bare");
+    assert_eq!(list[1]["version"], "unknown");
+    assert_eq!(delivered["skills"], serde_json::json!(["run-*", "close"]));
+    // The hash is the one `arm` pins by.
+    for (entry, path) in list.iter().zip([&ossify, &bare]) {
+        let pin = pf_workflow::pin::pin_dir("p", "1.0.0", None, path).unwrap();
+        assert_eq!(entry["sha256"], pin.content, "{}", path.display());
+    }
+    // A plugin directory that cannot be read refuses the launch.
+    let gone = dir.path().join("plugins/gone");
+    let err = a
+        .launch(&plan(&work, &[("plugins", gone.to_str().unwrap())]))
+        .unwrap_err();
+    assert!(matches!(err, AgentError::Refused(_)), "{err:?}");
 }
