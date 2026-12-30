@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::chat::*;
 use common::ctl::Live;
@@ -431,8 +431,21 @@ fn the_persona_holds_the_facts_and_none_of_the_banned_words_and_two_processes_ge
     let config = real.dir.path().join("claude-config/projects/-some-project");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(config.join(format!("{stored}.jsonl")), "{}\n").unwrap();
-    live.controller.sweep_chats();
-    assert!(live.controller.live_chat_sessions().is_empty());
+    // The store's `turn_result` item can land before the live chat drops its turn hold, and
+    // `sweep_chats` skips a chat that is not idle yet. So sweep until the chat is released, with a
+    // bound: a chat that never becomes idle still fails here.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        live.controller.sweep_chats();
+        if live.controller.live_chat_sessions().is_empty() || Instant::now() > deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        live.controller.live_chat_sessions().is_empty(),
+        "an idle chat is released by the sweep within 10 s"
+    );
     cli_json(live, &["session", "send", &s, "again"]);
     wait_turns(live, &s, 2);
     assert_eq!(real.launches(), 2);
