@@ -19,7 +19,10 @@
 //! 2026-11-22): the notification plugin is registered below, and `capabilities/default.json` is the app's
 //! one capability file. It names the `main` window and grants four `notification:allow-…` entries, the
 //! plugin's own commands that the UI's notifier calls (read the permission, ask for it, show, listen for a
-//! click). It grants no `notification:default`, no `core:` entry and no other plugin.
+//! click). It also grants the two window calls of Tauri's drag script, `core:window:allow-start-dragging` and
+//! `core:window:allow-internal-toggle-maximize`, so the title bar's `data-tauri-drag-region` parts move the
+//! window on a press and zoom it on a double-click (patch `fix/mac-window-drag`). It grants no
+//! `notification:default`, no other `core:` entry and no other plugin.
 
 use pf_api::types::{
     ApiStatus, ProjectAddArgs, ProjectChanged, ProjectList, SessionAnswerArgs, SessionChanged,

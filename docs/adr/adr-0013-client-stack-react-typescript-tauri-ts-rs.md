@@ -1079,3 +1079,43 @@ Each waits for the `macos-app` CI job of the item's PR, or for the canvas walk o
   switches, the avatars and the working ring) matches the canvas's `transition` and `animation`.
 - The Mac app's `verb` command carries the two new verbs with no edit.
 - The per-server form of the not-connected state (13h) is not built: the app pairs one server.
+
+## Amendment, 2026-12-10 (patch `fix/mac-window-drag`): the title bar moves and zooms the window
+
+The operator found on 2026-12-10 that the Mac app's window cannot be dragged by its title bar, as other Mac apps
+can. Because it cannot be dragged, it cannot be dragged to the top of the screen to fill it. A double-click on the
+title bar does not zoom it either. The window's buttons work, because macOS draws them. The title bar is an overlay
+(`"titleBarStyle": "Overlay"`), and its empty parts carry `data-tauri-drag-region` (the `r1.s5.w2` section above).
+Tauri's drag script answers a press in such a part with the window command `start_dragging`, and a double-click
+with `internal_toggle_maximize`. The capability file of `r2.s11.w5` granted no `core:` entry, so Tauri refused both
+calls, with no error on screen. The operator ruled a canonical patch. This section keeps this ADR's decision. It
+changes no Rust code, no verb, no transport method, no Tauri command and no dependency.
+
+- **Two window calls in the capability file.** `apps/desktop/src-tauri/capabilities/default.json` keeps its four
+  `notification:allow-…` entries and adds `core:window:allow-start-dragging` and
+  `core:window:allow-internal-toggle-maximize`. These are the only `core:` entries. They let the page move and
+  zoom its own window, and nothing else. The file still grants no `core:default`, no `core:event`, no other
+  window call and no other plugin. Where the `r2.s11.w5` section says the file grants "no `core:` entry", this
+  amendment replaces that rule with "these two `core:` entries only".
+- **What macOS then does by itself.** A dragged window can be moved to the top of the screen to fill it, and it can
+  be tiled, as any Mac window can. The app adds no code for this.
+- **Tests.** `tauri-commands.test.ts` holds the file to the six entries, and holds its `core:` entries to these
+  two. A new test ties the drag regions of `shell/TitleBar.tsx` and `screens/Pair.tsx` to the two entries.
+  `docs/contracts/ui-transport.md` and `main.rs`'s module comment say the same.
+
+### Verified claims (`fix/mac-window-drag`)
+
+Checked on draco-desk on 2026-12-10, on the branch cut from `origin/main` at `532d29f`:
+- The new test failed before the change (`expected [ …(4) ] to include 'core:window:allow-start-dragging'`) and
+  passes after it. `npx vitest run` in `apps/ui` passes.
+- Tauri's drag script (`tauri` 2.11.5 `src/window/scripts/drag.js`, lines 103–104 and 123–124) invokes
+  `plugin:window|start_dragging` and `plugin:window|internal_toggle_maximize`. The permission reference of the
+  same crate lists `core:window:allow-start-dragging` and `core:window:allow-internal-toggle-maximize`.
+
+### Unverified claims (`fix/mac-window-drag`)
+
+Each waits for the `macos-app` CI job of the patch's PR and the walk on the MacBook:
+- `tauri-build` 2.7.4 accepts the two entries when it compiles the capability file.
+- On the Mac, a press and drag on the title bar's empty parts moves the window, a drag to the top of the screen
+  fills it, and a double-click zooms it. A press on a tab, a button or the chip still acts on that control and
+  does not drag.

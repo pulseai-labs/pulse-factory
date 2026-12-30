@@ -140,19 +140,38 @@ describe("the Tauri commands", () => {
     expect(TAURI_COMMANDS).not.toContain("notice_ack");
   });
 
-  it("have one capability file for the main window that grants the notification plugin's four calls and nothing else (r2.s11.w5)", () => {
+  it("have one capability file for the main window that grants the notification plugin's four calls and the title bar's two window calls, and nothing else (r2.s11.w5, fix/mac-window-drag)", () => {
     const file = JSON.parse(read("../../../desktop/src-tauri/capabilities/default.json")) as { windows: string[]; permissions: unknown[] };
     const conf = JSON.parse(read("../../../desktop/src-tauri/tauri.conf.json")) as { app: { windows: Array<{ label?: string }> } };
     expect(file.windows).toEqual(["main"]);
     expect(conf.app.windows[0]?.label).toBe("main");
     expect([...file.permissions].sort()).toEqual([
+      "core:window:allow-internal-toggle-maximize",
+      "core:window:allow-start-dragging",
       "notification:allow-is-permission-granted",
       "notification:allow-notify",
       "notification:allow-register-listener",
       "notification:allow-request-permission",
     ]);
     expect(file.permissions).not.toContain("notification:default");
-    expect(file.permissions.every((p) => typeof p === "string" && !p.startsWith("core:"))).toBe(true);
+    // The only core entries are the title bar's two window calls: no `core:default`, no `core:event`, no other window call.
+    expect(file.permissions.filter((p) => typeof p === "string" && p.startsWith("core:")).sort()).toEqual([
+      "core:window:allow-internal-toggle-maximize",
+      "core:window:allow-start-dragging",
+    ]);
     expect(MAIN_RS).toContain("tauri_plugin_notification::init()");
+  });
+
+  it("let a title bar drag region move and zoom the window: the capability grants the two window calls that Tauri's drag script makes", () => {
+    // Tauri's drag script answers a press in a `data-tauri-drag-region` element with `plugin:window|start_dragging`,
+    // and a double-click with `plugin:window|internal_toggle_maximize`. With no permission for them, both calls are
+    // refused with no error, and the window cannot be dragged or zoomed from its title bar.
+    const file = JSON.parse(read("../../../desktop/src-tauri/capabilities/default.json")) as { permissions: unknown[] };
+    const conf = JSON.parse(read("../../../desktop/src-tauri/tauri.conf.json")) as { app: { windows: Array<{ titleBarStyle?: string }> } };
+    expect(conf.app.windows[0]?.titleBarStyle).toBe("Overlay");
+    expect(read("../shell/TitleBar.tsx")).toContain("data-tauri-drag-region");
+    expect(read("../screens/Pair.tsx")).toContain("data-tauri-drag-region");
+    expect(file.permissions).toContain("core:window:allow-start-dragging");
+    expect(file.permissions).toContain("core:window:allow-internal-toggle-maximize");
   });
 });
